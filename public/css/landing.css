@@ -183,13 +183,13 @@ body.landing-body section[id] {
 }
 
 .lv-btn-primary {
-    background: var(--lv-mint);
-    color: var(--lv-forest);
+    background: var(--accent-700, #0a6a62);
+    color: #ffffff;
 }
 
 .lv-btn-primary:hover {
-    background: #d4fbe8;
-    color: var(--lv-forest);
+    background: var(--accent-800, #075049);
+    color: #ffffff;
 }
 
 .lv-btn-outline {
@@ -449,7 +449,7 @@ body.landing-body section[id] {
 .hero {
     position: relative;
     overflow: hidden;
-    padding: 92px 0 104px;
+    padding: 72px 0 82px;
     background: var(--lv-forest);
     color: #ffffff;
 }
@@ -753,16 +753,35 @@ body.landing-body section[id] {
 }
 
 .principle-number {
+    display: inline-flex;
+    margin: 0 0 0 10px;
     color: var(--lv-teal);
-    font-family: var(--lv-serif);
-    font-size: 38px;
-    font-weight: 400;
-    letter-spacing: -0.03em;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
     line-height: 1;
+    vertical-align: top;
+}
+
+.principle-icon {
+    display: inline-grid;
+    place-items: center;
+    width: 38px;
+    height: 38px;
+    border: 1px solid #cfe6dc;
+    border-radius: 11px;
+    background: var(--lv-mint-soft);
+    color: var(--lv-teal);
+    vertical-align: middle;
+}
+
+.principle-icon svg {
+    width: 18px;
+    height: 18px;
 }
 
 .principle h3 {
-    margin: 16px 0 7px;
+    margin: 14px 0 7px;
     color: var(--lv-ink);
     font-size: 16.5px;
     font-weight: 600;
@@ -779,14 +798,50 @@ body.landing-body section[id] {
 /* ── Product preview ──────────────────────────────────────────────────────── */
 
 .product {
-    padding: 96px 0 148px;
+    padding: 76px 0 88px;
     overflow: hidden;
-    background: var(--lv-paper);
+    background: var(--lv-ivory);
+    border-top: 1px solid var(--lv-line);
+    border-bottom: 1px solid var(--lv-line);
+}
+
+.product-features-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.05fr) minmax(360px, 0.95fr);
+    align-items: center;
+    gap: 68px;
+}
+
+.product-preview-column,
+.features-panel {
+    min-width: 0;
+}
+
+.product-head {
+    margin-bottom: 30px;
+}
+
+.product-head h2 {
+    max-width: 520px;
+    margin-top: 14px;
+    font-family: var(--lv-serif);
+    font-size: clamp(32px, 3.7vw, 48px);
+    font-weight: 500;
+    letter-spacing: -0.03em;
+    line-height: 1.07;
+}
+
+.product-head p:last-child {
+    max-width: 480px;
+    margin-top: 14px;
+    color: var(--lv-muted);
+    font-size: 14px;
+    line-height: 1.68;
 }
 
 .product-stage {
     position: relative;
-    max-width: 1040px;
+    max-width: none;
     margin-inline: auto;
 }
 
@@ -1152,6 +1207,25 @@ body.landing-body section[id] {
     gap: 78px;
 }
 
+/* Feature content now sits beside the illustrative product preview. Keep the
+   legacy selectors below for backwards-compatible styling of any downstream
+   embeds that still use the old class names. */
+.product-features .features-intro {
+    position: static;
+}
+
+.product-features .features-intro h2 {
+    max-width: 520px;
+}
+
+.product-features .features-note {
+    max-width: 520px;
+}
+
+.product-features .feature-list {
+    margin-top: 28px;
+}
+
 .features-intro {
     position: sticky;
     top: 108px;
@@ -1257,17 +1331,35 @@ body.landing-body section[id] {
 }
 
 .steps-grid {
+    position: relative;
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 34px;
 }
 
 .step {
-    padding-top: 18px;
+    position: relative;
+    min-width: 0;
+    padding: 22px 22px 22px 0;
+    border: 1px solid var(--lv-line);
     border-top: 2px solid var(--lv-teal);
+    border-radius: 14px;
+    background: #ffffff;
+    box-shadow: 0 12px 28px rgba(21, 27, 38, 0.045);
+}
+
+.step:not(:last-child)::after {
+    content: "→";
+    position: absolute;
+    top: 50%;
+    right: -27px;
+    color: #9bb5a8;
+    font-size: 22px;
+    transform: translateY(-50%);
 }
 
 .step-label {
+    padding-left: 22px;
     color: var(--lv-teal);
     font-size: 9.5px;
     font-weight: 700;
@@ -1276,7 +1368,7 @@ body.landing-body section[id] {
 }
 
 .step h3 {
-    margin: 8px 0 7px;
+    margin: 8px 22px 7px;
     color: var(--lv-ink);
     font-family: var(--lv-serif);
     font-size: 23px;
@@ -1287,6 +1379,7 @@ body.landing-body section[id] {
 
 .step p:last-child {
     max-width: 320px;
+    margin-left: 22px;
     color: var(--lv-muted);
     font-size: 13px;
     line-height: 1.68;
@@ -1832,6 +1925,7 @@ body.landing-body section[id] {
         max-width: 520px;
     }
 
+    .product-features-grid,
     .features-grid {
         grid-template-columns: minmax(0, 1fr);
         gap: 34px;
@@ -1839,6 +1933,10 @@ body.landing-body section[id] {
 
     .features-intro {
         position: static;
+    }
+
+    .product-features .features-panel {
+        max-width: 680px;
     }
 
     .features-intro > p,
@@ -1849,6 +1947,15 @@ body.landing-body section[id] {
     .steps-grid {
         grid-template-columns: minmax(0, 1fr);
         gap: 26px;
+    }
+
+    .step:not(:last-child)::after {
+        content: "↓";
+        top: auto;
+        right: auto;
+        bottom: -25px;
+        left: 50%;
+        transform: translateX(-50%);
     }
 
     .step p:last-child {
@@ -1897,7 +2004,11 @@ body.landing-body section[id] {
     }
 
     .product {
-        padding: 76px 0 78px;
+        padding: 64px 0 72px;
+    }
+
+    .product-features-grid {
+        gap: 42px;
     }
 
     .product-app {

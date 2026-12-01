@@ -331,164 +331,43 @@ describe("Phase 1 security hardening regressions", () => {
         }
     });
 
-    test("demotion creates Read grants, downgrades conflicts and preserves other grants", async () => {
-        const owner = await makeUser("demoted-owner", "document_owner");
+    test("Document Owners cannot be downgraded and document state stays unchanged", async () => {
+        const owner = await makeUser("protected-owner", "document_owner");
         const other = await makeUser("other-user", "viewer");
-        const first = await makeDocument(owner, `Legacy first ${testRunId}`);
-        const second = await makeDocument(owner, `Legacy second ${testRunId}`);
-
+        const document = await makeDocument(owner, `Protected owner document ${testRunId}`);
         await pool.query(
             `INSERT INTO document_permissions (document_id, user_id, permission, granted_by)
              VALUES ($1, $2, 'edit', $3)`,
-            [first.id, owner.id, owner.id]
-        );
-        await pool.query(
-            `INSERT INTO document_permissions (document_id, user_id, permission, granted_by)
-             VALUES ($1, $2, 'edit', $3)`,
-            [second.id, other.id, owner.id]
+            [document.id, other.id, owner.id]
         );
 
-        const demotion = await roleChange(
-            adminAgent,
-            owner.id,
-            "viewer",
-            REASON
-        );
-        expect(demotion.status).toBe(200);
-        expect(demotion.body.user.role).toBe("viewer");
-
-        for (const document of [first, second]) {
-            const grant = await fetchRow(
-                "document_permissions",
-                "document_id = $1 AND user_id = $2",
-                [document.id, owner.id]
-            );
-            expect(grant).toBeTruthy();
-            expect(grant.permission).toBe("read");
-        }
-
-        expect(
-            await countRows(
-                "document_permissions",
-                "document_id = $1 AND user_id = $2",
-                [first.id, owner.id]
-            )
-        ).toBe(1);
-
-        const otherGrant = await fetchRow(
+        const beforeGrant = await fetchRow(
             "document_permissions",
             "document_id = $1 AND user_id = $2",
-            [second.id, other.id]
+            [document.id, other.id]
         );
-        expect(otherGrant).toBeTruthy();
-        expect(otherGrant.permission).toBe("edit");
+        const attempted = await roleChange(adminAgent, owner.id, "viewer", REASON);
 
-        const legacyAudits = await pool.query(
-            `SELECT document_id, details FROM audit_logs
-             WHERE action = 'document_permission_grant'
+        expect(attempted.status).toBe(409);
+        expect(attempted.body.message).toBe(
+            "Changing a Document Owner to a Viewer is not supported."
+        );
+        expect((await fetchRow("users", "id = $1", [owner.id])).role).toBe("document_owner");
+        expect((await fetchRow("documents", "id = $1", [document.id])).owner_id).toBe(owner.id);
+        expect(
+            await fetchRow("document_permissions", "document_id = $1 AND user_id = $2", [document.id, other.id])
+        ).toMatchObject({ permission: beforeGrant.permission, granted_by: beforeGrant.granted_by });
+
+        const denial = await pool.query(
+            `SELECT details FROM audit_logs
+             WHERE action = 'admin_user_role_change'
                AND target_user_id = $1
-               AND details->>'source' = 'owner_demotion'
-               AND outcome = 'success'
-             ORDER BY document_id`,
+               AND outcome = 'denied'
+               AND details->>'reason' = 'owner_to_viewer_unsupported'
+             ORDER BY id DESC LIMIT 1`,
             [owner.id]
         );
-        expect(legacyAudits.rows).toHaveLength(2);
-        expect(
-            legacyAudits.rows.map((row) => row.document_id).sort()
-        ).toEqual([first.id, second.id].sort());
-        legacyAudits.rows.forEach((row) => {
-            expect(row.details.permission).toBe("read");
-            expect(row.details.reason).toBe(REASON);
-        });
-
-        const ownerAgent = await loginUser(owner);
-        const shared = await ownerAgent
-            .get("/api/documents")
-            .query({ shared: "true", limit: 200 });
-        expect(shared.status).toBe(200);
-        expect(shared.body.documents.map((doc) => doc.id).sort()).toEqual(
-            [first.id, second.id].sort()
-        );
-        shared.body.documents.forEach((doc) => {
-            expect(doc.access_level).toBe("read");
-        });
-
-        const metadata = await ownerAgent.get(`/api/documents/${first.id}`);
-        expect(metadata.status).toBe(200);
-        expect(metadata.body.document.access_level).toBe("read");
-
-        const download = await ownerAgent.get(
-            `/api/documents/${first.id}/download`
-        );
-        expect(download.status).toBe(200);
-
-        const edit = await ownerAgent
-            .put(`/api/documents/${first.id}`)
-            .send({ name: "Must not change" });
-        expect(edit.status).toBe(403);
-
-        const permissions = await ownerAgent.get(
-            `/api/documents/${first.id}/permissions`
-        );
-        expect(permissions.status).toBe(404);
-
-        const grant = await ownerAgent
-            .post(`/api/documents/${first.id}/permissions`)
-            .send({ email: other.email, permission: "read" });
-        expect(grant.status).toBe(404);
-
-        const revoke = await ownerAgent.delete(
-            `/api/documents/${second.id}/permissions/${other.id}`
-        );
-        expect(revoke.status).toBe(404);
-
-        const activity = await ownerAgent.get(
-            `/api/documents/${first.id}/audit`
-        );
-        expect(activity.status).toBe(404);
-
-        const deleteAttempt = await ownerAgent.delete(
-            `/api/documents/${first.id}`
-        );
-        expect(deleteAttempt.status).toBe(403);
-
-        const stillThere = await fetchRow("documents", "id = $1", [first.id]);
-        expect(stillThere).toBeTruthy();
-
-        const rePromotion = await roleChange(
-            adminAgent,
-            owner.id,
-            "document_owner",
-            "Returning the account to document ownership."
-        );
-        expect(rePromotion.status).toBe(200);
-        expect(rePromotion.body.user.role).toBe("document_owner");
-
-        // Re-promotion must not use the grant table as a role substitute:
-        // the Read grants stay in place under the normal permission model.
-        expect(
-            await countRows(
-                "document_permissions",
-                "user_id = $1 AND document_id = ANY($2::uuid[])",
-                [owner.id, [first.id, second.id]]
-            )
-        ).toBe(2);
-
-        const metadataAgain = await ownerAgent.get(`/api/documents/${first.id}`);
-        expect(metadataAgain.status).toBe(200);
-        expect(metadataAgain.body.document.access_level).toBe("owner");
-
-        const editAgain = await ownerAgent
-            .put(`/api/documents/${first.id}`)
-            .send({ name: `Legacy first updated ${testRunId}` });
-        expect(editAgain.status).toBe(200);
-
-        const otherStillThere = await fetchRow(
-            "document_permissions",
-            "document_id = $1 AND user_id = $2",
-            [second.id, other.id]
-        );
-        expect(otherStillGranted(otherStillThere)).toBe(true);
+        expect(denial.rows).toHaveLength(1);
     });
 
     test("disable/re-enable requires reasons, removes sessions and preserves records", async () => {
@@ -608,7 +487,7 @@ describe("Phase 1 security hardening regressions", () => {
         );
     });
 
-    test("a disabled account's grants stay inert and reactivation never restores Owner rights", async () => {
+    test("a disabled account's grants stay inert and reactivation preserves the Owner role", async () => {
         const owner = await makeUser("reactivated-owner", "document_owner");
         const recipient = await makeUser("reactivated-recipient", "viewer");
         const document = await makeDocument(owner, `Reactivation ${testRunId}`);
@@ -618,14 +497,6 @@ describe("Phase 1 security hardening regressions", () => {
             [document.id, recipient.id, owner.id]
         );
         const recipientAgent = await loginUser(recipient);
-
-        const demotion = await roleChange(
-            adminAgent,
-            owner.id,
-            "viewer",
-            REASON
-        );
-        expect(demotion.status).toBe(200);
 
         const disable = await setStatus(adminAgent, owner.id, true, REASON);
         expect(disable.status).toBe(200);
@@ -646,21 +517,16 @@ describe("Phase 1 security hardening regressions", () => {
         const ownerAgent = await loginUser(owner);
         const me = await ownerAgent.get("/api/auth/me");
         expect(me.status).toBe(200);
-        expect(me.body.user.role).toBe("viewer");
+        expect(me.body.user.role).toBe("document_owner");
 
         const read = await ownerAgent.get(`/api/documents/${document.id}`);
         expect(read.status).toBe(200);
-        expect(read.body.document.access_level).toBe("read");
+        expect(read.body.document.access_level).toBe("owner");
 
         const edit = await ownerAgent
             .put(`/api/documents/${document.id}`)
             .send({ name: "Must stay read-only" });
-        expect(edit.status).toBe(403);
-
-        const deleteAttempt = await ownerAgent.delete(
-            `/api/documents/${document.id}`
-        );
-        expect(deleteAttempt.status).toBe(403);
+        expect(edit.status).toBe(200);
 
         const recipientRead = await recipientAgent.get(
             `/api/documents/${document.id}`

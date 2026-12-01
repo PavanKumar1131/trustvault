@@ -379,21 +379,24 @@ describe("TrustVault sessions", () => {
             .attach("file", VALID_PDF_BUFFER, "after.pdf");
         expect(ownerUpload.status).toBe(201);
 
-        // Demote again.
+        // Owner -> Viewer is rejected; the existing session keeps Owner rights.
         const demote = await agents.admin
             .patch(`/api/admin/users/${target.user.id}/role`)
             .send({ role: "viewer", reason: REASON });
-        expect(demote.status).toBe(200);
+        expect(demote.status).toBe(409);
+        expect(demote.body.message).toBe(
+            "Changing a Document Owner to a Viewer is not supported."
+        );
 
-        const viewerUploadAfter = await target.agent
+        const ownerUploadAfter = await target.agent
             .post("/api/documents")
-            .field("name", `LiveRoleDemoted_${testRunId}`)
-            .attach("file", VALID_PDF_BUFFER, "demoted.pdf");
-        expect(viewerUploadAfter.status).toBe(403);
+            .field("name", `LiveRoleStillOwner_${testRunId}`)
+            .attach("file", VALID_PDF_BUFFER, "still-owner.pdf");
+        expect(ownerUploadAfter.status).toBe(201);
 
         const me = await target.agent.get("/api/auth/me");
         expect(me.status).toBe(200);
-        expect(me.body.user.role).toBe("viewer");
+        expect(me.body.user.role).toBe("document_owner");
 
         // The account never gained administrator rights.
         const adminAccessAfter = await target.agent.get("/api/admin/users");

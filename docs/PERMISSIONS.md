@@ -24,7 +24,7 @@ Public self-registration is handled via `POST /api/auth/register`:
 
 - **Strict Default Role**: The registration handler in [`src/routes/auth.js`](../src/routes/auth.js) strictly assigns the `viewer` role to every new account.
 - **Client Role Parameter Ignored**: Any `role` parameter supplied in the registration request payload is ignored. Users cannot self-promote to `document_owner` or `admin`.
-- **Administrative Role Elevation**: Account promotion to `document_owner` or `admin` must be performed by an existing administrator through the protected endpoint `PATCH /api/admin/users/:id/role`.
+- **Administrative Role Elevation**: Account promotion to `document_owner` must be performed by an existing administrator through the protected endpoint `PATCH /api/admin/users/:id/role`. Existing `document_owner` accounts cannot be changed to `viewer` through role administration.
 
 ### Viewer → Document Owner Upgrade Workflow
 
@@ -85,13 +85,8 @@ Document access is computed dynamically per request by `resolveDocumentAccess(us
   5. Records an immutable audit log entry `DOCUMENT_DELETED`.
 - Historical audit rows in `audit_logs` referencing this document remain intact because foreign key constraints do not use `ON DELETE CASCADE` or `ON DELETE SET NULL` on audit log reference columns.
 
-### Known Owner-Demotion Limitation
-When an administrator demotes an account from `document_owner` to `viewer` using `PATCH /api/admin/users/:id/role`:
-- **Upload access disabled**: The account loses the ability to upload new documents (`POST /api/documents/upload` requires `requireRole("document_owner")`), and the "Upload" button and "My Documents" navigation entries are hidden in the UI.
-- **Retained ownership of previously uploaded documents**: In the database schema, existing records in `documents` retain their original `owner_id = user.id`. Because `resolveDocumentAccess()` checks `isOwner = (document.owner_id === user.id)`, the demoted account **retains owner privileges** (read, download, edit, share, delete) over all documents it authored prior to demotion.
-- **Operational guidance**: If an administrator intends to revoke access to existing documents when demoting an owner, the administrator should either:
-  1. Transfer ownership or delete the documents prior to demoting the user; or
-  2. Disable the account entirely via `PATCH /api/admin/users/:id/disable` if all system access must be terminated immediately.
+### Owner role preservation
+Document Owner accounts cannot be downgraded to Viewer. The role endpoint rejects that transition before changing the account or touching documents, ownership, permissions, stored files, or historical audit records. Administrators can disable an account when access must be terminated; disabling does not alter role or document ownership.
 
 ---
 
@@ -118,7 +113,7 @@ Document sharing is controlled exclusively by document owners via `POST /api/doc
 Administrators manage users through `/api/admin/*`, guarded by `requireAuth` and `requireRole("admin")`.
 
 ### Role Changes (`PATCH /api/admin/users/:id/role`)
-- Accepts `role` in `["admin", "document_owner", "viewer"]`.
+- Accepts `role` in `["document_owner", "viewer"]` for the existing account transition endpoint. The supported transition is Viewer -> Document Owner; an attempted Document Owner -> Viewer change returns `409 Conflict` with `Changing a Document Owner to a Viewer is not supported.`
 - **Self-Demotion Guard**: An administrator cannot change their own role (rejected with `400 Bad Request`).
 - **Last Active Admin Guard**: The system prevents demoting the last active administrator. Inside a database transaction locked with `pg_advisory_xact_lock(918273645)`, the count of active admins (`role = 'admin' AND is_disabled = FALSE`) is verified. If the count is 1 and the target is that admin, the change is rejected with `409 Conflict`.
 - Records an audit event `USER_ROLE_CHANGED`.
@@ -139,13 +134,13 @@ The client-side interface in [`public/js/app.js`](../public/js/app.js) and [`pub
 
 | Navigation Item / Control | `admin` | `document_owner` | `viewer` | Server Enforcement |
 | --- | :---: | :---: | :---: | --- |
-| **Dashboard** (`#nav-dashboard`) | Visible (Admin Overview) | Visible (Owner Overview) | **Hidden** | `GET /api/admin/overview` requires `admin`; `GET /api/documents/my` requires `document_owner` |
+| **Dashboard** (`#nav-dashboard`) | Visible (Admin Overview) | Visible (Owner Overview) | Visible (Viewer Overview) | Role-specific data loaders enforce access |
 | **My Documents** (`#nav-documents`) | **Hidden** | Visible | **Hidden** | `GET /api/documents/my` returns `403` for non-owners |
 | **Upload Nav** (`#nav-upload`) | **Hidden** | Visible | **Hidden** | `POST /api/documents/upload` returns `403` for non-owners |
 | **Upload Button** (`#btn-new-upload`) | **Hidden** | Visible | **Hidden** | Embedded in My Documents view; guarded by backend |
 | **Shared With Me** (`#nav-shared`) | Visible | Visible | Visible | `GET /api/documents/shared` requires authentication |
 | **Search** (`#nav-search`) | Visible | Visible | Visible | `GET /api/documents/search` scopes results to authorized files |
-| **Profile "My Requests"** (`#my-requests-section`) | Visible | Visible | Visible | `GET /api/requests/mine` scoped strictly to caller's own account |
+| **Document Owner request** (`#view-request-owner`) | **Hidden** | **Hidden** | Visible | `GET /api/requests/mine` and `POST /api/requests` are scoped strictly to the authenticated Viewer |
 | **Admin Section** (`#nav-section-admin`) | Visible | **Hidden** | **Hidden** | Entire `/api/admin/*` subtree returns `403` for non-admins |
 | **Audit Log** (`#nav-admin-audit`) | Visible | **Hidden** | **Hidden** | `GET /api/admin/audit` returns `403` for non-admins |
 | **Users Console** (`#nav-admin-users`) | Visible | **Hidden** | **Hidden** | `GET /api/admin/users` returns `403` for non-admins |

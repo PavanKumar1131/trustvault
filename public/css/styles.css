@@ -1811,63 +1811,6 @@ td.td-actions { text-align: right; white-space: nowrap; }
     align-items: start;
 }
 
-/* Profile → Document Owner access request */
-.role-request-card {
-    margin-top: var(--sp-2);
-}
-
-.role-request-loading {
-    font-size: var(--text-sm);
-    color: var(--text-secondary);
-}
-
-.role-request-desc {
-    margin-bottom: var(--sp-3);
-    color: var(--text-secondary);
-}
-
-.role-request-meta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--sp-5);
-    margin: 0 0 var(--sp-4);
-}
-
-.role-request-meta > div {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-}
-
-.role-request-meta dt {
-    font-size: var(--text-xs);
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--text-tertiary);
-}
-
-.role-request-meta dd {
-    margin: 0;
-    font-size: var(--text-sm);
-    font-weight: 600;
-    color: var(--text-primary);
-}
-
-.role-request-card textarea {
-    width: 100%;
-}
-
-.role-request-note {
-    margin-top: var(--sp-3);
-    font-size: var(--text-sm);
-    color: var(--text-secondary);
-}
-
-.role-request-note:empty {
-    display: none;
-}
-
 .label-optional {
     font-weight: 400;
     color: var(--text-tertiary);
@@ -1967,13 +1910,207 @@ td.td-actions { text-align: right; white-space: nowrap; }
 .request-count-card strong { color: var(--text-primary); font-size: var(--text-xl); }
 .requests-filters { margin-top: var(--sp-3); }
 .request-decision-details { min-width: 180px; max-width: 360px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.request-reject-form { display: grid; min-width: 220px; gap: var(--sp-2); }
-.request-reject-form textarea { width: 100%; }
-.request-reject-form label { color: var(--text-secondary); font-size: var(--text-xs); }
-.role-request-form { margin-top: var(--sp-4); }
-.role-request-form textarea { width: 100%; }
-.role-request-form button:disabled { opacity: .6; cursor: not-allowed; }
 .badge-cancelled { background: var(--badge-read-bg); color: var(--badge-read-fg); border-color: var(--border); }
+
+/* ── Dedicated role-request pages ─────────────────────────────────────────── */
+.request-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+    gap: var(--sp-5);
+    align-items: start;
+    margin-bottom: var(--sp-5);
+}
+
+.request-form-card {
+    max-width: none;
+}
+
+.request-form-card h3 {
+    margin-bottom: var(--sp-2);
+}
+
+.request-form-card .card-subtitle {
+    margin-bottom: var(--sp-5);
+}
+
+.request-form-card textarea {
+    width: 100%;
+}
+
+.field-meta {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--sp-3);
+}
+
+.field-meta .form-hint,
+.field-meta .field-error {
+    margin-top: var(--sp-1);
+}
+
+.char-counter {
+    flex: 0 0 auto;
+    margin-top: var(--sp-1);
+    font-size: var(--text-xs);
+    color: var(--text-tertiary);
+    white-space: nowrap;
+}
+
+.char-counter-over {
+    color: var(--danger);
+    font-weight: 600;
+}
+
+.request-info-card {
+    position: sticky;
+    top: var(--sp-5);
+}
+
+.request-info-card h3 {
+    margin-bottom: 0;
+}
+
+.request-info-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-3);
+    margin: 0 0 var(--sp-4);
+    padding: 0;
+    list-style: none;
+}
+
+.request-info-list li {
+    position: relative;
+    padding-left: 22px;
+    font-size: var(--text-sm);
+    line-height: 1.5;
+    color: var(--text-secondary);
+}
+
+.request-info-list li::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0.45em;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent-600);
+}
+
+.request-info-note {
+    margin: 0;
+    padding-top: var(--sp-3);
+    border-top: 1px solid var(--border-subtle);
+    font-size: var(--text-xs);
+    line-height: 1.5;
+    color: var(--text-tertiary);
+}
+
+.request-history-card {
+    margin-top: var(--sp-2);
+}
+
+.request-history-table {
+    min-width: 760px;
+}
+
+.request-history-card .card-header-row {
+    align-items: flex-start;
+    gap: var(--sp-4);
+}
+
+.request-cta-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-5);
+    margin-top: var(--sp-5);
+}
+
+.request-cta-card h3 {
+    margin-bottom: var(--sp-2);
+}
+
+.request-cta-card .card-subtitle {
+    margin: 0;
+    max-width: 720px;
+}
+
+.stats-grid-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.request-requester {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 160px;
+}
+
+.request-requester-name {
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.request-requester-email {
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+}
+
+.action-note {
+    display: inline-block;
+    margin-left: var(--sp-2);
+    font-size: var(--text-xs);
+    color: var(--text-tertiary);
+}
+
+#admin-requests-table {
+    min-width: 860px;
+}
+
+.requests-filters .search-box {
+    width: 100%;
+    max-width: none;
+    min-width: 0;
+}
+
+.modal-lg {
+    max-width: 620px;
+}
+
+.request-detail-list {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--sp-3) var(--sp-5);
+    margin: 0 0 var(--sp-5);
+}
+
+.request-detail-list > div {
+    min-width: 0;
+}
+
+.request-detail-wide {
+    grid-column: 1 / -1;
+}
+
+.request-detail-list dt {
+    font-size: var(--text-xs);
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: var(--text-tertiary);
+}
+
+.request-detail-list dd {
+    margin: 2px 0 0;
+    font-size: var(--text-sm);
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
 
 /* Status / role badges */
 .badge-status {
@@ -2312,6 +2449,22 @@ textarea:focus-visible,
         grid-template-columns: 1fr;
     }
     .requests-count-grid { grid-template-columns: 1fr; }
+    .request-layout {
+        grid-template-columns: 1fr;
+    }
+    .request-info-card {
+        position: static;
+    }
+    .request-cta-card {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+    .request-detail-list {
+        grid-template-columns: 1fr;
+    }
+    .request-detail-wide {
+        grid-column: auto;
+    }
     .form-row {
         grid-template-columns: 1fr;
     }
@@ -2415,6 +2568,14 @@ textarea:focus-visible,
     .users-clear-filters {
         width: 100%;
         justify-self: stretch;
+    }
+    .field-meta {
+        flex-direction: column;
+        gap: var(--sp-1);
+    }
+    .request-cta-card .btn {
+        width: 100%;
+        justify-content: center;
     }
     .auth-screen {
         padding: 0;

@@ -639,15 +639,15 @@ All routes under `/api/admin` require an authenticated user with `role === "admi
 
 ### `PATCH /api/admin/users/:id/role`
 - **CSRF**: Required.
-- **Description**: Changes the role of an existing account. If the account has a pending role-upgrade request, the direct change settles it atomically: assigning `document_owner` approves the request, and any other role rejects it. The role change, the request resolution and both audit entries commit together.
-- **Request Body**: `{ "role": "viewer | document_owner | admin" }`
+- **Description**: Promotes an existing Viewer to Document Owner. If the account has a pending role-upgrade request, the promotion settles it atomically. Document Owner -> Viewer is intentionally unsupported; the endpoint rejects it before changing the account or any document data.
+- **Request Body**: `{ "role": "document_owner", "reason": "10-500 characters" }`
 - **Safety Checks**:
   - Administrator cannot change their own role.
   - Demoting an administrator is rejected if they are the last active administrator.
 - **Responses**:
   - `200 OK`: Role updated. If a pending request was settled, the body also contains `request: { id, status, decidedAt }`.
-  - `400 Bad Request`: Self-demotion rejected or invalid role.
-  - `409 Conflict`: Last administrator protection triggered.
+  - `400 Bad Request`: Self-modification, invalid role, or invalid reason.
+  - `409 Conflict`: The target is already an owner, an administrator target is protected, or `Changing a Document Owner to a Viewer is not supported.`
   - `500 Internal Server Error`: The transaction was rolled back; neither the role nor the request changed.
 
 ### `PATCH /api/admin/users/:id/disable`

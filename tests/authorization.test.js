@@ -296,38 +296,40 @@ describe("TrustVault authorization matrix", () => {
     });
 
     // ══════════════════════════════════════════════════════════════════════
-    test("8. Role changes take effect without a new login", async () => {
-        // Demote the Document Owner to Viewer, then promote them again.
+    test("8. Owner downgrades are rejected and Viewer promotions take effect without a new login", async () => {
         const demote = await agents.admin
             .patch(`/api/admin/users/${users.stranger.id}/role`)
             .send({ role: "viewer", reason: REASON });
-        expect(demote.status).toBe(200);
+        expect(demote.status).toBe(409);
+        expect(demote.body.message).toBe(
+            "Changing a Document Owner to a Viewer is not supported."
+        );
 
-        // The very same session loses the Owner-only upload right immediately.
-        const afterDemotion = await agents.stranger
+        // The same session remains an Owner and keeps its existing access.
+        const afterRejectedDemotion = await agents.stranger
             .post("/api/documents")
-            .field("name", `Matrix_Demoted_${testRunId}`)
-            .attach("file", VALID_PDF_BUFFER, "demoted.pdf");
-        expect(afterDemotion.status).toBe(403);
+            .field("name", `Matrix_Still_Owner_${testRunId}`)
+            .attach("file", VALID_PDF_BUFFER, "still-owner.pdf");
+        expect(afterRejectedDemotion.status).toBe(201);
 
         // The account still never gains administrator rights.
         const adminUsers = await agents.stranger.get("/api/admin/users");
         expect(adminUsers.status).toBe(403);
 
         const promote = await agents.admin
-            .patch(`/api/admin/users/${users.stranger.id}/role`)
+            .patch(`/api/admin/users/${users.viewer.id}/role`)
             .send({ role: "document_owner", reason: REASON });
         expect(promote.status).toBe(200);
 
         // The existing session regains the Owner-only upload right.
-        const afterPromotion = await agents.stranger
+        const afterPromotion = await agents.viewer
             .post("/api/documents")
             .field("name", `Matrix_Promoted_${testRunId}`)
             .attach("file", VALID_PDF_BUFFER, "promoted.pdf");
         expect(afterPromotion.status).toBe(201);
 
         // Database state: the role was persisted.
-        const account = await fetchRow("users", "id = $1", [users.stranger.id]);
+        const account = await fetchRow("users", "id = $1", [users.viewer.id]);
         expect(account.role).toBe("document_owner");
     });
 

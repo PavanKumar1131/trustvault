@@ -7,12 +7,10 @@
  * service so that the same invariants apply to the direct Admin screens and
  * to the request-review workflow:
  *
- *   - only Viewer <-> Document Owner transitions are possible;
+ *   - only Viewer -> Document Owner transitions are possible;
  *   - Admin accounts are never assigned, demoted, disabled or re-enabled;
  *   - an administrator can never change their own role or status;
  *   - every change carries a 10-500 character reason;
- *   - a Document Owner demotion leaves a Read grant behind for every document
- *     the account owns, so ownership never remains an implicit privilege;
  *   - the database change, session invalidation, audit rows and pending
  *     request resolution commit or roll back together.
  *
@@ -153,71 +151,6 @@ async function writeDenial(req, action, targetId, details) {
 }
 
 /**
- * Creates or downgrades a Read grant for every document owned by a demoted
- * Document Owner. The grants are written and audited inside the caller's
- * transaction, so a failed audit cannot leave a role change without its
- * legacy grants. A grant that is already Read is left untouched and is not
- * audited as a change.
- */
-async function ensureLegacyReadGrants(client, { ownerId, actorId, reason, req }) {
-    const owned = await client.query(
-        `SELECT d.id AS document_id,
-                dp.permission AS previous_permission
-         FROM documents d
-         LEFT JOIN document_permissions dp
-                ON dp.document_id = d.id
-               AND dp.user_id = $1
-         WHERE d.owner_id = $1
-         ORDER BY d.id
-         FOR UPDATE OF d`,
-        [ownerId]
-    );
-
-    let changed = 0;
-
-    for (const document of owned.rows) {
-        if (document.previous_permission === "read") {
-            continue;
-        }
-
-        const granted = await client.query(
-            `INSERT INTO document_permissions
-                (document_id, user_id, permission, granted_by)
-             VALUES ($1, $2, 'read', $3)
-             ON CONFLICT (document_id, user_id)
-             DO UPDATE
-             SET permission = 'read',
-                 granted_by = EXCLUDED.granted_by
-             WHERE document_permissions.permission <> 'read'
-             RETURNING permission`,
-            [document.document_id, ownerId, actorId]
-        );
-
-        if (!granted.rows[0]) {
-            continue;
-        }
-
-        await writeAuditLog(
-            req,
-            "document_permission_grant",
-            "success",
-            document.document_id,
-            {
-                source: "owner_demotion",
-                permission: "read",
-                previousPermission: document.previous_permission || null,
-                reason
-            },
-            ownerId,
-            client
-        );
-        changed += 1;
-    }
-
-    return changed;
-}
-
-/**
  * Applies a non-Admin role transition on an already-locked target inside an
  * existing transaction. The caller holds the audit lock and the administrator
  * invariant lock, and has already checked the target's current role.
@@ -312,7 +245,9 @@ async function applyRoleChange(
 }
 
 /**
- * Changes a non-Admin account between Viewer and Document Owner.
+ * Promotes a Viewer to Document Owner. Document Owner -> Viewer is a
+ * deliberately unsupported policy transition: ownership and existing ACLs
+ * must remain untouched, so the request is rejected before any mutation.
  *
  * The caller has already authenticated as an Admin. Validation of the
  * request shape is repeated here so this service cannot be misused by a new
@@ -434,14 +369,18 @@ async function changeUserRole({ req, targetId, newRole, reason }) {
             );
         }
 
-        let legacyReadGrants = 0;
         if (previousRole === OWNER_ROLE && normalizedRole === VIEWER_ROLE) {
-            legacyReadGrants = await ensureLegacyReadGrants(client, {
-                ownerId: targetId,
-                actorId: req.user.id,
-                reason: normalizedReason,
-                req
+            await client.query("ROLLBACK");
+            inTransaction = false;
+            await writeDenial(req, "admin_user_role_change", targetId, {
+                reason: "owner_to_viewer_unsupported",
+                previousRole,
+                requestedRole: normalizedRole
             });
+            throw new UserManagementError(
+                409,
+                "Changing a Document Owner to a Viewer is not supported."
+            );
         }
 
         const result = await applyRoleChange(client, {
@@ -458,8 +397,7 @@ async function changeUserRole({ req, targetId, newRole, reason }) {
 
         return {
             user: result.user,
-            request: result.request,
-            legacyReadGrants
+            request: result.request
         };
     } catch (error) {
         if (inTransaction) {

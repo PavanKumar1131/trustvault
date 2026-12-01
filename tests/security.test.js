@@ -570,6 +570,12 @@ describe("TrustVault security suite", () => {
 
     // ══════════════════════════════════════════════════════════════════════
     test("16. Only administrators can change roles or account status", async () => {
+        const changeTarget = await createUser({
+            name: "Temporary Role Target",
+            email: `role-target.${testRunId}@trustvault.test`,
+            role: "viewer"
+        });
+
         const ownerAttempt = await agents.ownerA
             .patch(`/api/admin/users/${users.viewerC.id}/role`)
             .send({ role: "document_owner" });
@@ -581,31 +587,35 @@ describe("TrustVault security suite", () => {
         expect(viewerAttempt.status).toBe(403);
 
         const adminChange = await agents.adminE
-            .patch(`/api/admin/users/${users.viewerC.id}/role`)
+            .patch(`/api/admin/users/${changeTarget.id}/role`)
             .send({ role: "document_owner", reason: REASON });
         expect(adminChange.status).toBe(200);
 
         // Database state: the role was persisted and the change was audited.
-        let account = await fetchRow("users", "id = $1", [users.viewerC.id]);
+        let account = await fetchRow("users", "id = $1", [changeTarget.id]);
         expect(account.role).toBe("document_owner");
 
         const audit = await fetchAuditLogs({ action: "admin_user_role_change", outcome: "success" });
         const promotion = audit.find(
             (row) =>
-                row.target_user_id === users.viewerC.id &&
+                row.target_user_id === changeTarget.id &&
                 row.details.newRole === "document_owner"
         );
         expect(promotion).toBeTruthy();
         expect(promotion.details.previousRole).toBe("viewer");
         expect(promotion.details.reason).toBe(REASON);
 
-        // Restore the Viewer role for the remaining tests.
+        // An owner downgrade is now intentionally rejected and leaves the role unchanged.
         const demote = await agents.adminE
-            .patch(`/api/admin/users/${users.viewerC.id}/role`)
+            .patch(`/api/admin/users/${changeTarget.id}/role`)
             .send({ role: "viewer", reason: REASON });
-        expect(demote.status).toBe(200);
-        account = await fetchRow("users", "id = $1", [users.viewerC.id]);
-        expect(account.role).toBe("viewer");
+        expect(demote.status).toBe(409);
+        expect(demote.body.message).toBe(
+            "Changing a Document Owner to a Viewer is not supported."
+        );
+        account = await fetchRow("users", "id = $1", [changeTarget.id]);
+        expect(account.role).toBe("document_owner");
+        await pool.query("DELETE FROM users WHERE id = $1", [changeTarget.id]);
     });
 
     // ══════════════════════════════════════════════════════════════════════

@@ -157,13 +157,13 @@ Role escalation to `document_owner` or `admin` cannot be performed through
 self-registration. Administrator account creation (`POST /api/admin/users`) is
 limited to `viewer` and `document_owner` and never mints an Admin. The role
 change endpoint (`PATCH /api/admin/users/:id/role`) accepts only the
-`viewer` <-> `document_owner` transition, requires a 10-500 character reason,
+`viewer` -> `document_owner` promotion, requires a 10-500 character reason,
 forbids self-modification, protects Admin accounts, and keeps at least one
-active administrator under an advisory lock. A Document Owner demotion creates
-a Read grant for every document the account owns, so ownership does not remain
-an implicit owner privilege. The acting administrator is re-read and locked
-inside the account-creation and role-change transactions, and `requireAuth`
-re-reads the authenticated role and status on every request.
+active administrator under an advisory lock. A `document_owner` -> `viewer`
+request is rejected before any user, document, permission, or file mutation.
+The acting administrator is re-read and locked inside the account-creation and
+role-change transactions, and `requireAuth` re-reads the authenticated role and
+status on every request.
 
 **Tests.** `tests/security.test.js` (client role parameter ignored on registration,
 default viewer assignment, role escalation attempts rejected),

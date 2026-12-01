@@ -179,18 +179,20 @@ describe("TrustVault Frontend: DOM behaviour", () => {
     // ── Role gating ───────────────────────────────────────────────────────────
 
     describe("1. Role gating of the navigation", () => {
-        it("shows a Viewer only Shared with me and Search", async () => {
+        it("shows a Viewer Dashboard, Shared with me, Search and Request Document Owner Access", async () => {
             const { window, document } = boot(signedIn("viewer"));
             await flush(window);
 
+            expect(visible(document.getElementById("nav-dashboard"))).toBe(true);
             expect(visible(document.getElementById("nav-shared"))).toBe(true);
             expect(visible(document.getElementById("nav-search"))).toBe(true);
+            expect(visible(document.getElementById("nav-request-owner"))).toBe(true);
 
-            expect(visible(document.getElementById("nav-dashboard"))).toBe(false);
             expect(visible(document.getElementById("nav-documents"))).toBe(false);
             expect(visible(document.getElementById("nav-upload"))).toBe(false);
             expect(visible(document.getElementById("nav-admin-audit"))).toBe(false);
             expect(visible(document.getElementById("nav-admin-users"))).toBe(false);
+            expect(visible(document.getElementById("nav-admin-requests"))).toBe(false);
             expect(visible(document.getElementById("nav-section-admin"))).toBe(false);
         });
 
@@ -204,11 +206,13 @@ describe("TrustVault Frontend: DOM behaviour", () => {
             expect(visible(document.getElementById("nav-upload"))).toBe(true);
             expect(visible(document.getElementById("nav-search"))).toBe(true);
 
+            expect(visible(document.getElementById("nav-request-owner"))).toBe(false);
             expect(visible(document.getElementById("nav-admin-audit"))).toBe(false);
             expect(visible(document.getElementById("nav-admin-users"))).toBe(false);
+            expect(visible(document.getElementById("nav-admin-requests"))).toBe(false);
         });
 
-        it("shows an Admin Dashboard, Shared with me, Search, Audit log and Users — but no Upload", async () => {
+        it("shows an Admin Dashboard, Shared with me, Search, Audit log, Users and Requests — but no Upload", async () => {
             const { window, document } = boot(signedIn("admin"));
             await flush(window);
 
@@ -217,10 +221,45 @@ describe("TrustVault Frontend: DOM behaviour", () => {
             expect(visible(document.getElementById("nav-search"))).toBe(true);
             expect(visible(document.getElementById("nav-admin-audit"))).toBe(true);
             expect(visible(document.getElementById("nav-admin-users"))).toBe(true);
+            expect(visible(document.getElementById("nav-admin-requests"))).toBe(true);
             expect(visible(document.getElementById("nav-section-admin"))).toBe(true);
 
             expect(visible(document.getElementById("nav-upload"))).toBe(false);
             expect(visible(document.getElementById("nav-documents"))).toBe(false);
+            expect(visible(document.getElementById("nav-request-owner"))).toBe(false);
+        });
+
+        it("shows only the visible nav items in the approved order", async () => {
+            const expected = {
+                admin: ["dashboard", "shared", "search", "admin-audit", "admin-users", "admin-requests"],
+                document_owner: ["dashboard", "documents", "shared", "upload", "search"],
+                viewer: ["dashboard", "shared", "search", "request-owner"]
+            };
+
+            for (const role of Object.keys(expected)) {
+                const { window, document } = boot(signedIn(role));
+                await flush(window);
+
+                const visibleViews = Array.from(
+                    document.querySelectorAll(".nav-item[data-view]")
+                )
+                    .filter((item) => visible(item))
+                    .map((item) => item.getAttribute("data-view"));
+
+                expect(visibleViews).toEqual(expected[role]);
+            }
+        });
+
+        it("lands a Viewer on the real dashboard, not on Shared with me", async () => {
+            const { window, document } = boot(signedIn("viewer"));
+            await flush(window);
+
+            expect(document.getElementById("view-dashboard").classList.contains("active")).toBe(true);
+            expect(document.getElementById("view-shared").classList.contains("active")).toBe(false);
+            expect(document.getElementById("viewer-stat-access").textContent).toBe("Viewer");
+            expect(visible(document.getElementById("dash-viewer"))).toBe(true);
+            expect(visible(document.getElementById("dash-owner"))).toBe(false);
+            expect(visible(document.getElementById("dash-admin"))).toBe(false);
         });
 
         it("shows the signed-in identity and the role in the sidebar footer", async () => {
@@ -316,10 +355,15 @@ describe("TrustVault Frontend: DOM behaviour", () => {
     describe("1a. Admin Requests page", () => {
         const requestRow = {
             id: "44444444-4444-4444-8444-444444444444",
+            requesterId: USER.viewer.id,
             requestType: "document_owner_upgrade",
             requestedRole: "document_owner",
             status: "pending",
+            reason: "I need to publish the quarterly finance pack.",
+            decisionNote: null,
             submittedAt: "2026-10-01T00:00:00.000Z",
+            decidedAt: null,
+            nextEligibleAt: null,
             requester: {
                 id: USER.viewer.id,
                 name: "Arjun Rao",
@@ -329,16 +373,30 @@ describe("TrustVault Frontend: DOM behaviour", () => {
         };
 
         function adminReviewHandler(decisionResponse) {
-            return (method, url) => {
+            const listCalls = [];
+
+            const handler = (method, url) => {
                 if (url.startsWith("/api/auth/me")) {
                     return { status: 200, body: { user: USER.admin } };
                 }
                 if (url.startsWith("/api/admin/requests?")) {
-                    const status = new URL("https://trustvault.test" + url).searchParams.get("status");
-                    const total = status === "pending" ? 1 : 0;
-                    return { status: 200, body: { requests: status === "all" || status === "pending" ? [{ ...requestRow, requesterId: USER.viewer.id }] : [], total } };
+                    const params = new URL("https://trustvault.test" + url).searchParams;
+
+                    if (params.get("limit") === "1") {
+                        const status = params.get("status");
+                        return {
+                            status: 200,
+                            body: { requests: [], total: status === "pending" ? 1 : 0 }
+                        };
+                    }
+
+                    listCalls.push(url);
+                    return {
+                        status: 200,
+                        body: { requests: [{ ...requestRow }], total: 1 }
+                    };
                 }
-                if (method === "POST" && url.includes("/approve")) {
+                if (method === "POST" && /\/api\/admin\/requests\/[^/]+\/(approve|reject)$/.test(url)) {
                     return decisionResponse;
                 }
                 if (url.startsWith("/api/admin/users?")) {
@@ -346,41 +404,104 @@ describe("TrustVault Frontend: DOM behaviour", () => {
                 }
                 return { status: 200, body: {} };
             };
+
+            handler.listCalls = listCalls;
+            return handler;
         }
 
-        async function clickApprove(window, document) {
+        async function openAdminRequests(window, document) {
             await flush(window);
             document.getElementById("nav-admin-requests").click();
             await flush(window);
-            const approve = document.querySelector("#admin-requests-tbody button");
-            if (!approve) throw new Error(JSON.stringify({ tbody: document.getElementById("admin-requests-tbody").textContent, error: document.getElementById("admin-requests-error").textContent, calls: window.API.calls.map((call) => call.url) }));
-            approve.click();
-            await flush(window);
+        }
 
-            const form = document.querySelector("#admin-requests-tbody .request-approve-form");
-            if (!form) throw new Error("Approval reason editor did not open");
-            form.querySelector("textarea").value =
-                "Approved after reviewing the submitted business need.";
-            form.dispatchEvent(
-                new window.Event("submit", { bubbles: true, cancelable: true })
+        async function openDecision(window, document, action) {
+            await openAdminRequests(window, document);
+            const row = document.querySelector("#admin-requests-tbody tr");
+            const button = Array.from(row.querySelectorAll("button")).find(
+                (entry) => entry.textContent === action
             );
+            if (!button) {
+                throw new Error(JSON.stringify({
+                    tbody: document.getElementById("admin-requests-tbody").textContent,
+                    error: document.getElementById("admin-requests-error").textContent,
+                    calls: window.API.calls.map((call) => call.url)
+                }));
+            }
+            button.click();
             await flush(window);
         }
 
-        it("uses the backend-confirmed role before announcing an approval", async () => {
-            const { window, document } = boot(
-                adminReviewHandler({
-                    status: 200,
-                    body: {
-                        request: { ...requestRow, status: "approved" },
-                        user: { ...USER.viewer, role: "viewer" }
-                    }
-                })
+        function submitDecision(window, document, action, note) {
+            const inputId = action === "Approve" ? "admin-approve-reason" : "admin-reject-note";
+            const formId = action === "Approve" ? "admin-approve-form" : "admin-reject-form";
+            document.getElementById(inputId).value = note;
+            document.getElementById(formId).dispatchEvent(
+                new window.Event("submit", { bubbles: true, cancelable: true })
             );
-            await clickApprove(window, document);
+        }
+
+        it("renders the real six-column request list with real counts", async () => {
+            const handler = adminReviewHandler({ status: 200, body: {} });
+            const { window, document } = boot(handler);
+            await openAdminRequests(window, document);
+
+            const headers = Array.from(
+                document.querySelectorAll("#admin-requests-table thead th")
+            ).map((th) => th.textContent.trim());
+            expect(headers).toEqual([
+                "Requester",
+                "Requested role",
+                "Submitted",
+                "Status",
+                "Request details",
+                "Actions"
+            ]);
+
+            const row = document.querySelector("#admin-requests-tbody tr");
+            expect(row.textContent).toContain("Arjun Rao");
+            expect(row.textContent).toContain(USER.viewer.email);
+            expect(row.textContent).toContain("Document Owner");
+            expect(row.textContent).toContain("Pending");
+            expect(row.textContent).toContain("quarterly finance pack");
+            expect(row.querySelectorAll("td").length).toBe(6);
+            expect(document.getElementById("requests-count-pending").textContent).toBe("1");
+            expect(document.getElementById("requests-count-approved").textContent).toBe("0");
+            expect(document.getElementById("requests-count-rejected").textContent).toBe("0");
+        });
+
+        it("uses the backend-confirmed role before announcing an approval and refreshes the list", async () => {
+            const handler = adminReviewHandler({
+                status: 200,
+                body: {
+                    request: { ...requestRow, status: "approved" },
+                    user: { ...USER.viewer, role: "document_owner" }
+                }
+            });
+            const { window, document } = boot(handler);
+            await openDecision(window, document, "Approve");
+
+            expect(
+                document.getElementById("admin-approve-modal").classList.contains("hidden")
+            ).toBe(false);
+            expect(document.getElementById("admin-approve-desc").textContent).toContain(
+                "Arjun Rao"
+            );
+
+            submitDecision(
+                window,
+                document,
+                "Approve",
+                "Approved after reviewing the submitted business need."
+            );
+            await flush(window);
 
             const toastText = document.getElementById("toast-container").textContent;
             expect(toastText).toContain("Request approved.");
+            expect(
+                document.getElementById("admin-approve-modal").classList.contains("hidden")
+            ).toBe(true);
+
             const approvalCall = window.API.calls.find(
                 (call) =>
                     call.url.startsWith("/api/admin/requests/") &&
@@ -390,21 +511,156 @@ describe("TrustVault Frontend: DOM behaviour", () => {
             expect(approvalCall.body).toEqual({
                 decisionNote: "Approved after reviewing the submitted business need."
             });
+
+            // The list and the counters are read again after the decision.
+            expect(handler.listCalls.length).toBeGreaterThanOrEqual(2);
+        });
+
+        it("requires an approval reason before sending the decision", async () => {
+            const handler = adminReviewHandler({
+                status: 200,
+                body: {
+                    request: { ...requestRow, status: "approved" },
+                    user: { ...USER.viewer, role: "document_owner" }
+                }
+            });
+            const { window, document } = boot(handler);
+            await openDecision(window, document, "Approve");
+
+            submitDecision(window, document, "Approve", "");
+            await flush(window);
+
+            expect(
+                window.API.calls.some(
+                    (call) =>
+                        call.method === "POST" &&
+                        call.url.startsWith("/api/admin/requests/")
+                )
+            ).toBe(false);
+            expect(document.getElementById("admin-approve-reason-error").textContent).toContain(
+                "Approval reason is required"
+            );
+            expect(
+                document.getElementById("admin-approve-modal").classList.contains("hidden")
+            ).toBe(false);
+        });
+
+        it("rejects with an optional note through the modal", async () => {
+            const handler = adminReviewHandler({
+                status: 200,
+                body: {
+                    request: { ...requestRow, status: "rejected" },
+                    user: { ...USER.viewer, role: "viewer" }
+                }
+            });
+            const { window, document } = boot(handler);
+            await openDecision(window, document, "Reject");
+
+            expect(document.getElementById("admin-reject-desc").textContent).toContain(
+                "keeps their current role"
+            );
+
+            submitDecision(window, document, "Reject", "");
+            await flush(window);
+
+            const rejectCall = window.API.calls.find(
+                (call) =>
+                    call.method === "POST" &&
+                    call.url.endsWith("/reject")
+            );
+            expect(rejectCall).toBeTruthy();
+            expect(rejectCall.body).toEqual({ decisionNote: "" });
+            expect(document.getElementById("toast-container").textContent).toContain(
+                "Request rejected."
+            );
+            expect(
+                document.getElementById("admin-reject-modal").classList.contains("hidden")
+            ).toBe(true);
         });
 
         it("does not display a decision outcome when the backend operation fails", async () => {
-            const { window, document } = boot(
-                adminReviewHandler({
-                    status: 500,
-                    body: { message: "Decision failed" }
-                })
+            const handler = adminReviewHandler({
+                status: 500,
+                body: { message: "Decision failed" }
+            });
+            const { window, document } = boot(handler);
+            await openDecision(window, document, "Approve");
+
+            submitDecision(
+                window,
+                document,
+                "Approve",
+                "Approved after reviewing the submitted business need."
             );
-            await clickApprove(window, document);
+            await flush(window);
 
             const toastText = document.getElementById("toast-container").textContent;
             expect(toastText).not.toContain("Request approved");
-            expect(document.getElementById("admin-requests-error").textContent).toContain(
+            expect(document.getElementById("admin-approve-error").textContent).toContain(
                 "Decision failed"
+            );
+            expect(
+                document.getElementById("admin-approve-modal").classList.contains("hidden")
+            ).toBe(false);
+        });
+
+        it("shows every stored request detail in a read-only modal", async () => {
+            const resolved = {
+                ...requestRow,
+                status: "rejected",
+                decisionNote: "The business need was not demonstrated.",
+                decidedAt: "2026-10-03T00:00:00.000Z",
+                nextEligibleAt: "2026-10-10T00:00:00.000Z",
+                decidedBy: { id: USER.admin.id, name: USER.admin.name, email: USER.admin.email }
+            };
+            const handler = (method, url) => {
+                if (url.startsWith("/api/auth/me")) {
+                    return { status: 200, body: { user: USER.admin } };
+                }
+                if (url.startsWith("/api/admin/requests?")) {
+                    const params = new URL("https://trustvault.test" + url).searchParams;
+                    return params.get("limit") === "1"
+                        ? { status: 200, body: { requests: [], total: 0 } }
+                        : { status: 200, body: { requests: [resolved], total: 1 } };
+                }
+                return { status: 200, body: {} };
+            };
+
+            const { window, document } = boot(handler);
+            await openAdminRequests(window, document);
+
+            const view = Array.from(
+                document.querySelectorAll("#admin-requests-tbody button")
+            ).find((button) => button.textContent === "View details");
+            view.click();
+            await flush(window);
+
+            expect(
+                document.getElementById("admin-request-details-modal").classList.contains("hidden")
+            ).toBe(false);
+            expect(document.getElementById("request-detail-requester").textContent).toBe(
+                "Arjun Rao"
+            );
+            expect(document.getElementById("request-detail-email").textContent).toBe(
+                USER.viewer.email
+            );
+            expect(document.getElementById("request-detail-current-role").textContent).toBe(
+                "Viewer"
+            );
+            expect(document.getElementById("request-detail-requested-role").textContent).toBe(
+                "Document Owner"
+            );
+            expect(document.getElementById("request-detail-reason").textContent).toContain(
+                "quarterly finance pack"
+            );
+            expect(document.getElementById("request-detail-decision").textContent).toBe(
+                "The business need was not demonstrated."
+            );
+            expect(document.getElementById("request-detail-decided-by").textContent).toBe(
+                USER.admin.name
+            );
+            expect(document.getElementById("request-detail-next-eligible").textContent).not.toBe(
+                "—"
             );
         });
 
@@ -423,7 +679,7 @@ describe("TrustVault Frontend: DOM behaviour", () => {
         });
     });
 
-    describe("1b. Profile request history", () => {
+    describe("1b. Dedicated role-request pages and profile cleanup", () => {
         const pendingRequest = {
             id: "77777777-7777-4777-8777-777777777777",
             requestType: "document_owner_upgrade",
@@ -436,37 +692,80 @@ describe("TrustVault Frontend: DOM behaviour", () => {
             reason: '<img src=x onerror="window.__pwned=1">'
         };
 
-        it("loads the signed-in user's requests, escapes text, and cancels only pending rows", async () => {
-            let list = [pendingRequest];
+        async function openRequestPage(window, document, view) {
+            await flush(window);
+            document.getElementById("nav-request-owner").click();
+            await flush(window);
+        }
+
+        it("loads the Viewer request history, escapes text, and cancels only pending rows", async () => {
+            const rejectedRequest = {
+                ...pendingRequest,
+                id: "88888888-8888-4888-8888-888888888888",
+                status: "rejected",
+                decidedAt: "2026-09-20T00:00:00.000Z",
+                decisionNote: '<img src=x onerror="window.__pwned=1">'
+            };
+            let list = [pendingRequest, rejectedRequest];
             const handler = (method, url) => {
                 if (url.startsWith("/api/auth/me")) return { status: 200, body: { user: USER.viewer } };
                 if (url === "/api/requests/mine") return { status: 200, body: { requests: list } };
                 if (method === "POST" && url.endsWith("/cancel")) {
-                    list = [{ ...pendingRequest, status: "cancelled", decidedAt: "2026-10-02T00:00:00.000Z" }];
-                    return { status: 200, body: { request: list[0] } };
+                    list = [
+                        rejectedRequest,
+                        {
+                            ...pendingRequest,
+                            status: "cancelled",
+                            decidedAt: "2026-10-02T00:00:00.000Z"
+                        }
+                    ];
+                    return { status: 200, body: { request: list[1] } };
                 }
                 return { status: 200, body: {} };
             };
             const { window, document } = boot(handler);
-            await flush(window);
-            document.getElementById("btn-account").click();
-            await flush(window);
-            expect(document.getElementById("my-requests-tbody").textContent).toContain("Pending");
-            expect(document.querySelectorAll("#my-requests-tbody img")).toHaveLength(0);
+            await openRequestPage(window, document, "owner");
+
+            const history = document.getElementById("request-owner-history-tbody");
+            expect(document.getElementById("view-request-owner").classList.contains("active")).toBe(true);
+            expect(history.textContent).toContain("Document Owner upgrade");
+            expect(history.textContent).toContain("Document Owner");
+            expect(history.textContent).toContain("Pending");
+            expect(history.textContent).toContain("Rejected");
+            expect(history.textContent).toContain("img src=x");
+            expect(history.querySelectorAll("img")).toHaveLength(0);
             expect(window.__pwned).toBeUndefined();
-            expect(document.getElementById("role-request-submit").disabled).toBe(true);
-            expect(document.querySelector("#my-requests-tbody button").textContent).toBe("Cancel");
-            document.querySelector("#my-requests-tbody button").click();
+
+            // A pending request blocks a second submission.
+            expect(document.getElementById("request-owner-submit").disabled).toBe(true);
+            expect(document.getElementById("request-owner-disabled-reason").textContent).toContain(
+                "already have a pending"
+            );
+
+            const cancel = history.querySelector("button");
+            expect(cancel.textContent).toBe("Cancel");
+            cancel.click();
             await flush(window);
-            expect(document.getElementById("my-requests-tbody").textContent).toContain("Cancelled");
-            expect(window.API.calls.some((call) => call.method === "POST" && call.url === "/api/requests/" + pendingRequest.id + "/cancel")).toBe(true);
+
+            expect(
+                window.API.calls.some(
+                    (call) =>
+                        call.method === "POST" &&
+                        call.url === "/api/requests/" + pendingRequest.id + "/cancel"
+                )
+            ).toBe(true);
+            expect(history.textContent).toContain("Cancelled");
+            expect(history.querySelectorAll("button")).toHaveLength(0);
+            expect(document.getElementById("request-owner-submit").disabled).toBe(false);
         });
 
-        it("submits an owner request through the authenticated general endpoint", async () => {
+        it("submits a Viewer's Document Owner request through the authenticated endpoint without changing the role", async () => {
             let submitted = null;
             const handler = (method, url, body) => {
                 if (url.startsWith("/api/auth/me")) return { status: 200, body: { user: USER.viewer } };
-                if (url === "/api/requests/mine") return { status: 200, body: { requests: submitted ? [submitted] : [] } };
+                if (url === "/api/requests/mine") {
+                    return { status: 200, body: { requests: submitted ? [submitted] : [] } };
+                }
                 if (method === "POST" && url === "/api/requests") {
                     submitted = { ...pendingRequest, reason: body.reason, status: "pending" };
                     return { status: 201, body: { request: submitted } };
@@ -474,14 +773,165 @@ describe("TrustVault Frontend: DOM behaviour", () => {
                 return { status: 200, body: {} };
             };
             const { window, document } = boot(handler);
+            await openRequestPage(window, document, "owner");
+
+            expect(document.getElementById("request-owner-submit").disabled).toBe(false);
+            const reason = document.getElementById("request-owner-reason");
+            reason.value = "Need to manage my documents";
+            reason.dispatchEvent(new window.Event("input", { bubbles: true }));
+            expect(document.getElementById("request-owner-counter").textContent).toBe("27 / 500");
+
+            document.getElementById("request-owner-form").dispatchEvent(
+                new window.Event("submit", { bubbles: true, cancelable: true })
+            );
             await flush(window);
-            document.getElementById("btn-account").click(); await flush(window);
-            document.getElementById("role-request-justification").value = "Need to manage my documents";
-            document.getElementById("role-request-form").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+
+            const call = window.API.calls.find(
+                (entry) => entry.method === "POST" && entry.url === "/api/requests"
+            );
+            expect(call.body).toEqual({
+                requestType: "document_owner_upgrade",
+                reason: "Need to manage my documents"
+            });
+            expect(document.getElementById("request-owner-feedback").textContent).toContain(
+                "submitted and is pending review"
+            );
+            expect(document.getElementById("request-owner-history-tbody").textContent).toContain(
+                "Pending"
+            );
+            expect(document.getElementById("request-owner-submit").disabled).toBe(true);
+
+            // The role is only changed by an admin decision confirmed by the server.
+            expect(document.getElementById("sidebar-role-text").textContent).toBe("Viewer");
+        });
+
+        it("does not render a Document Owner downgrade page or navigation entry", () => {
+            expect(indexHtml).not.toContain("nav-request-viewer");
+            expect(indexHtml).not.toContain("view-request-viewer");
+            expect(appJs).not.toContain("request-viewer");
+        });
+
+        it("reports a request-history failure and retries it", async () => {
+            let fail = true;
+            const handler = (method, url) => {
+                if (url.startsWith("/api/auth/me")) return { status: 200, body: { user: USER.viewer } };
+                if (url === "/api/requests/mine") {
+                    return fail
+                        ? { status: 500, body: { message: "Request history is unavailable" } }
+                        : { status: 200, body: { requests: [] } };
+                }
+                return { status: 200, body: {} };
+            };
+            const { window, document } = boot(handler);
+            await openRequestPage(window, document, "owner");
+
+            expect(visible(document.getElementById("request-owner-history-error"))).toBe(true);
+            expect(document.getElementById("request-owner-history-error").textContent).toContain(
+                "Request history is unavailable"
+            );
+            expect(visible(document.getElementById("request-owner-history-retry"))).toBe(true);
+            expect(document.getElementById("request-owner-submit").disabled).toBe(true);
+
+            fail = false;
+            document.getElementById("request-owner-history-retry").click();
             await flush(window);
-            const call = window.API.calls.find((entry) => entry.method === "POST" && entry.url === "/api/requests");
-            expect(call.body).toEqual({ requestType: "document_owner_upgrade", reason: "Need to manage my documents" });
-            expect(document.getElementById("my-requests-tbody").textContent).toContain("Pending");
+
+            expect(visible(document.getElementById("request-owner-history-error"))).toBe(false);
+            expect(document.getElementById("request-owner-history-tbody").textContent).toContain(
+                "You have not submitted any requests yet."
+            );
+            expect(document.getElementById("request-owner-submit").disabled).toBe(false);
+        });
+
+        it("keeps every profile limited to account information and the two account forms", async () => {
+            const roleLabels = {
+                admin: "Admin",
+                document_owner: "Document Owner",
+                viewer: "Viewer"
+            };
+
+            for (const role of Object.keys(roleLabels)) {
+                const { window, document } = boot(signedIn(role));
+                await flush(window);
+                document.getElementById("btn-account").click();
+                await flush(window);
+
+                const profile = document.getElementById("view-profile");
+                expect(profile.classList.contains("active")).toBe(true);
+                expect(document.getElementById("profile-name").value).toBe(USER[role].name);
+                expect(document.getElementById("profile-email").value).toBe(USER[role].email);
+                expect(document.getElementById("profile-role").value).toBe(roleLabels[role]);
+                expect(document.getElementById("profile-form")).toBeTruthy();
+                expect(document.getElementById("password-form")).toBeTruthy();
+
+                // Role requests and their history live on their own pages only.
+                expect(profile.querySelector("#role-request-form")).toBeNull();
+                expect(profile.querySelector("#my-requests-tbody")).toBeNull();
+                expect(profile.querySelector("#request-owner-form")).toBeNull();
+                expect(profile.querySelector("#request-viewer-form")).toBeNull();
+            }
+        });
+
+        it("updates the profile and changes the password through the existing account endpoints", async () => {
+            const handler = (method, url, body) => {
+                if (method === "GET" && url.startsWith("/api/auth/me")) {
+                    return { status: 200, body: { user: USER.viewer } };
+                }
+                if (method === "PUT" && url === "/api/auth/me") {
+                    return {
+                        status: 200,
+                        body: { user: { ...USER.viewer, name: body.name, email: body.email } }
+                    };
+                }
+                if (method === "POST" && url === "/api/auth/change-password") {
+                    return { status: 200, body: { message: "Password changed" } };
+                }
+                return { status: 200, body: {} };
+            };
+            const { window, document } = boot(handler);
+            await flush(window);
+            document.getElementById("btn-account").click();
+            await flush(window);
+
+            document.getElementById("profile-name").value = "Arjun Rao";
+            document.getElementById("profile-email").value = "arjun.rao@example.com";
+            document.getElementById("profile-form").dispatchEvent(
+                new window.Event("submit", { bubbles: true, cancelable: true })
+            );
+            await flush(window);
+
+            const update = window.API.calls.find(
+                (call) => call.method === "PUT" && call.url === "/api/auth/me"
+            );
+            expect(update.body).toEqual({
+                name: "Arjun Rao",
+                email: "arjun.rao@example.com"
+            });
+            expect(document.getElementById("profile-success").textContent).toBe(
+                "Your profile was updated."
+            );
+            expect(document.getElementById("sidebar-user-email").textContent).toBe(
+                "arjun.rao@example.com"
+            );
+
+            document.getElementById("pw-current").value = "OldPassword!2026";
+            document.getElementById("pw-new").value = "NewPassword!2026";
+            document.getElementById("password-form").dispatchEvent(
+                new window.Event("submit", { bubbles: true, cancelable: true })
+            );
+            await flush(window);
+
+            const change = window.API.calls.find(
+                (call) => call.method === "POST" && call.url === "/api/auth/change-password"
+            );
+            expect(change.body).toEqual({
+                currentPassword: "OldPassword!2026",
+                newPassword: "NewPassword!2026"
+            });
+            expect(document.getElementById("password-success").textContent).toBe(
+                "Your password was changed."
+            );
+            expect(document.getElementById("pw-current").value).toBe("");
         });
     });
 
@@ -1546,6 +1996,19 @@ describe("TrustVault Frontend: DOM behaviour", () => {
             };
         }
 
+        it("does not show an Owner-to-Viewer role action for existing Document Owners", async () => {
+            const { window, document } = boot(handlerWithUsers(ADMIN_FILTER_RESPONSE));
+            await flush(window);
+            document.getElementById("nav-admin-users").click();
+            await flush(window);
+
+            const labels = Array.from(
+                document.getElementById("admin-users-tbody").querySelectorAll("button")
+            ).map((button) => button.textContent);
+            expect(labels).not.toContain("Change role");
+            expect(labels).toContain("Disable");
+        });
+
         it("debounces typing, trims the search, combines filters and clears them", async () => {
             const { window, document } = boot(handlerWithUsers(ADMIN_FILTER_RESPONSE));
             await flush(window);
@@ -1859,9 +2322,16 @@ describe("TrustVault Frontend: DOM behaviour", () => {
             );
         }
 
+        /** Opens Shared with me from the Viewer dashboard. */
+        async function openShared(window, document) {
+            await flush(window);
+            document.getElementById("nav-shared").click();
+            await flush(window);
+        }
+
         it("explains an empty Shared-with-me list without counting anything", async () => {
             const { window, document } = boot(withDocuments([]));
-            await flush(window);
+            await openShared(window, document);
 
             const tbody = document.getElementById("shared-tbody");
             expect(tbody.textContent).toContain("No documents shared with you");
@@ -1885,7 +2355,7 @@ describe("TrustVault Frontend: DOM behaviour", () => {
 
         it("offers Download on every shared row and Edit only on an Edit grant", async () => {
             const { window, document } = boot(withDocuments(SHARED_DOCS));
-            await flush(window);
+            await openShared(window, document);
 
             const rows = document.querySelectorAll("#shared-tbody tr");
             expect(rows.length).toBe(2);
@@ -1936,7 +2406,7 @@ describe("TrustVault Frontend: DOM behaviour", () => {
 
         it("labels the access list of a Read grant the way the design does", async () => {
             const { window, document } = boot(withDocuments(SHARED_DOCS));
-            await flush(window);
+            await openShared(window, document);
 
             const openButton = document
                 .querySelectorAll("#shared-tbody tr")[0]
@@ -1971,7 +2441,7 @@ describe("TrustVault Frontend: DOM behaviour", () => {
 
         it("labels the access list of an Edit grant the way the design does", async () => {
             const { window, document } = boot(withDocuments(SHARED_DOCS));
-            await flush(window);
+            await openShared(window, document);
 
             const editRow = document.querySelectorAll("#shared-tbody tr")[1];
             const openButton = Array.from(editRow.querySelectorAll("button")).find(
@@ -1998,7 +2468,7 @@ describe("TrustVault Frontend: DOM behaviour", () => {
 
         it("shows the stored file and the Edit-grant policy on the edit screen", async () => {
             const { window, document } = boot(withDocuments(SHARED_DOCS));
-            await flush(window);
+            await openShared(window, document);
 
             const row = document.querySelectorAll("#shared-tbody tr")[1];
             const editButton = Array.from(row.querySelectorAll("button")).find(
@@ -2045,7 +2515,7 @@ describe("TrustVault Frontend: DOM behaviour", () => {
             });
 
             const { window, document } = boot(handler);
-            await flush(window);
+            await openShared(window, document);
 
             const row = document.querySelectorAll("#shared-tbody tr")[1];
             const editButton = Array.from(row.querySelectorAll("button")).find(
@@ -2087,7 +2557,7 @@ describe("TrustVault Frontend: DOM behaviour", () => {
             });
 
             const { window, document } = boot(handler);
-            await flush(window);
+            await openShared(window, document);
 
             const row = document.querySelectorAll("#shared-tbody tr")[1];
             const editButton = Array.from(row.querySelectorAll("button")).find(
@@ -2122,7 +2592,7 @@ describe("TrustVault Frontend: DOM behaviour", () => {
 
         it("refuses an obviously wrong file before it is uploaded", async () => {
             const { window, document } = boot(withDocuments(SHARED_DOCS));
-            await flush(window);
+            await openShared(window, document);
 
             const row = document.querySelectorAll("#shared-tbody tr")[1];
             const editButton = Array.from(row.querySelectorAll("button")).find(
@@ -2160,7 +2630,7 @@ describe("TrustVault Frontend: DOM behaviour", () => {
             });
 
             const { window, document } = boot(handler);
-            await flush(window);
+            await openShared(window, document);
 
             const downloadButton = Array.from(
                 document.querySelectorAll("#shared-tbody tr")[0].querySelectorAll("button")
@@ -2185,7 +2655,7 @@ describe("TrustVault Frontend: DOM behaviour", () => {
             });
 
             const { window, document } = boot(handler);
-            await flush(window);
+            await openShared(window, document);
 
             const downloadButton = Array.from(
                 document.querySelectorAll("#shared-tbody tr")[0].querySelectorAll("button")
@@ -2213,7 +2683,7 @@ describe("TrustVault Frontend: DOM behaviour", () => {
             });
 
             const { window, document } = boot(handler);
-            await flush(window);
+            await openShared(window, document);
 
             const row = document.querySelectorAll("#shared-tbody tr")[1];
             const editButton = Array.from(row.querySelectorAll("button")).find(

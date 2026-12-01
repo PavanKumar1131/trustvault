@@ -51,9 +51,9 @@ function accessDecisionFromRow(document, userId) {
         return NO_ACCESS;
     }
 
-    // Ownership is only an *effective* Owner right while the account still
-    // holds the Document Owner role. After a demotion the legacy Read grant
-    // created by the role service is the only remaining access path.
+    // Ownership is an effective Owner right only while the account still holds
+    // the Document Owner role. This defense-in-depth check also protects data
+    // if a role is changed outside the application.
     const isOwner =
         document.owner_id === userId &&
         document.account_role === "document_owner";

@@ -23,7 +23,7 @@
     const DEFAULT_VIEW_BY_ROLE = {
         admin: "dashboard",
         document_owner: "dashboard",
-        viewer: "shared"
+        viewer: "dashboard"
     };
 
     /** Views that are reachable but are not listed in the sidebar. */
@@ -1032,9 +1032,12 @@
 
     loaders.dashboard = function loadDashboard() {
         if (!state.user) return;
-        const isAdmin = state.user.role === "admin";
+        const role = state.user.role;
+        const isAdmin = role === "admin";
+        const isViewer = role === "viewer";
 
         hide(el("dash-owner"));
+        hide(el("dash-viewer"));
         hide(el("dash-admin"));
         setHidden(el("btn-dash-upload"), true);
 
@@ -1043,6 +1046,12 @@
             el("dash-desc").textContent = "System-wide activity and permission changes.";
             show(el("dash-admin"));
             loadAdminDashboard();
+        } else if (isViewer) {
+            const firstName = (state.user.name || "").split(" ")[0] || "there";
+            el("dash-title").textContent = "Welcome back, " + firstName;
+            el("dash-desc").textContent = "Documents shared with you and your role request status.";
+            show(el("dash-viewer"));
+            loadViewerDashboard();
         } else {
             const firstName = (state.user.name || "").split(" ")[0] || "there";
             el("dash-title").textContent = "Welcome back, " + firstName;
@@ -1075,6 +1084,73 @@
             el("owner-stat-refused").textContent = "—";
             emptyRow(tbody, error.message || "Unable to load the dashboard.", 5);
         }
+    }
+
+    async function loadViewerDashboard() {
+        const tbody = el("viewer-shared-tbody");
+        const latestRequest = el("viewer-stat-latest-request");
+        const accessLevel = el("viewer-stat-access");
+
+        loadingRow(tbody, "Loading shared documents…", 4);
+        if (latestRequest) latestRequest.textContent = "—";
+        if (accessLevel) accessLevel.textContent = roleLabel(state.user.role);
+
+        const [sharedResult, requestsResult] = await Promise.allSettled([
+            api("GET", "/api/documents?shared=true&limit=5"),
+            api("GET", "/api/requests/mine")
+        ]);
+
+        if (sharedResult.status === "fulfilled") {
+            const documents = Array.isArray(sharedResult.value.documents)
+                ? sharedResult.value.documents
+                : [];
+            renderViewerSharedRows(tbody, documents);
+        } else {
+            emptyRow(
+                tbody,
+                sharedResult.reason && sharedResult.reason.message
+                    ? sharedResult.reason.message
+                    : "Unable to load shared documents.",
+                4
+            );
+        }
+
+        if (latestRequest) {
+            if (requestsResult.status === "fulfilled") {
+                const requests = Array.isArray(requestsResult.value.requests)
+                    ? requestsResult.value.requests
+                    : [];
+                latestRequest.textContent = requests.length
+                    ? requestStatusLabel(requests[0].status)
+                    : "None";
+            } else {
+                latestRequest.textContent = "Unavailable";
+            }
+        }
+    }
+
+    function renderViewerSharedRows(tbody, documents) {
+        clear(tbody);
+        if (!documents.length) {
+            emptyState(
+                tbody,
+                EMPTY_SHARED_TITLE,
+                EMPTY_SHARED_HINT,
+                4
+            );
+            return;
+        }
+
+        documents.forEach((entry) => {
+            const row = document.createElement("tr");
+            row.appendChild(makeCell(entry.name || "—"));
+            row.appendChild(makeCell(entry.owner_name || entry.owner_email || "—"));
+            const access = document.createElement("td");
+            access.appendChild(accessBadge(entry.access_level));
+            row.appendChild(access);
+            row.appendChild(makeCell(formatTime(entry.shared_at || entry.created_at)));
+            tbody.appendChild(row);
+        });
     }
 
     function renderActivityTable(tbody, rows, emptyMessage, colSpan) {
@@ -2059,96 +2135,270 @@
         setUsersResultCount(total + " matching " + word);
     }
 
-    // ── Admin: unified Requests page ───────────────────────────────────────────
-    let adminRequestsSerial = 0;
-    let adminRequestFiltersTimer = null;
+    // ── Requests: shared presentation helpers ──────────────────────────────────
+    const REQUEST_TYPE_LABELS = {
+        document_owner_upgrade: "Document Owner upgrade",
+        document_access: "Document access"
+    };
 
     function requestStatusLabel(status) {
         return ({ pending: "Pending", approved: "Approved", rejected: "Rejected", cancelled: "Cancelled" })[status] || status || "Unknown";
+    }
+
+    function requestTypeLabel(type) {
+        return REQUEST_TYPE_LABELS[type] || type || "Request";
+    }
+
+    function requesterLabel(request) {
+        const requester = (request && request.requester) || {};
+        return requester.name || requester.email || "Unknown requester";
+    }
+
+    function setNodeText(id, value) {
+        const node = el(id);
+        if (node) node.textContent = value === null || value === undefined || value === "" ? "—" : String(value);
+    }
+
+    /** Optional notes mirror the server's text contract without a minimum. */
+    function validateOptionalNote(value, fieldName) {
+        const normalized = typeof value === "string" ? value.trim() : "";
+        if (!normalized) return null;
+        if (REASON_CONTROL_CHARACTERS.test(normalized)) {
+            return fieldName + " must not contain control characters";
+        }
+        if (Array.from(normalized).length > REASON_MAX_LENGTH) {
+            return fieldName + " must be at most " + REASON_MAX_LENGTH + " characters";
+        }
+        return null;
+    }
+
+    function updateCharCounter(inputId, counterId) {
+        const input = el(inputId);
+        const counter = el(counterId);
+        if (!input || !counter) return;
+        counter.textContent = Array.from(input.value).length + " / " + REASON_MAX_LENGTH;
+        counter.classList.toggle("char-counter-over", input.value.length > REASON_MAX_LENGTH);
+    }
+
+    function bindCharCounter(inputId, counterId) {
+        const input = el(inputId);
+        if (!input) return;
+        input.addEventListener("input", () => updateCharCounter(inputId, counterId));
+        updateCharCounter(inputId, counterId);
+    }
+
+    // ── Admin: unified Requests page ───────────────────────────────────────────
+    let adminRequestsSerial = 0;
+    let adminRequestFiltersTimer = null;
+    let adminDecisionTarget = null;
+
+    function setAdminRequestsBusy(busy) {
+        const table = el("admin-requests-table");
+        const refresh = el("admin-requests-retry");
+        if (table) {
+            if (busy) table.setAttribute("aria-busy", "true");
+            else table.removeAttribute("aria-busy");
+        }
+        if (refresh) {
+            refresh.disabled = busy;
+            refresh.textContent = busy ? "Refreshing…" : "Refresh";
+        }
     }
 
     function renderAdminRequestRows(requests) {
         const tbody = el("admin-requests-tbody");
         clear(tbody);
         if (!requests.length) {
-            emptyRow(tbody, "No requests match these filters.", 7);
+            emptyRow(tbody, "No requests match these filters.", 6);
             return;
         }
+
         requests.forEach((request) => {
             const tr = document.createElement("tr");
             const requester = request.requester || {};
-            const identity = [requester.name || requester.email || "—", requester.email && requester.name ? requester.email : ""].filter(Boolean).join(" · ");
-            tr.appendChild(makeCell(identity));
-            tr.appendChild(makeCell(request.requestType === "document_owner_upgrade" ? "Document Owner upgrade" : request.requestType || "—"));
-            tr.appendChild(makeCell(request.requestedRole ? roleLabel(request.requestedRole) : [request.targetResourceId, request.requestedPermission].filter(Boolean).join(" · ") || "—"));
+
+            const requesterCell = document.createElement("td");
+            const requesterBox = document.createElement("div");
+            requesterBox.className = "request-requester";
+            const name = document.createElement("span");
+            name.className = "request-requester-name";
+            name.textContent = requester.name || requester.email || "—";
+            if (request.requesterId === state.user.id) {
+                const you = document.createElement("span");
+                you.className = "you-marker";
+                you.textContent = " (you)";
+                name.appendChild(you);
+            }
+            requesterBox.appendChild(name);
+            if (requester.email) {
+                const email = document.createElement("span");
+                email.className = "request-requester-email";
+                email.textContent = requester.email;
+                requesterBox.appendChild(email);
+            }
+            requesterCell.appendChild(requesterBox);
+            tr.appendChild(requesterCell);
+
+            tr.appendChild(makeCell(
+                request.requestedRole ? roleLabel(request.requestedRole) : requestTypeLabel(request.requestType)
+            ));
             tr.appendChild(makeCell(formatTime(request.submittedAt)));
-            const status = makeBadge(requestStatusLabel(request.status), "badge-status badge-" + (request.status || "pending"));
-            const statusCell = document.createElement("td"); statusCell.appendChild(status); tr.appendChild(statusCell);
-            const details = [request.reason ? "Reason: " + request.reason : "", request.decisionNote ? "Note: " + request.decisionNote : "", request.decidedAt ? "Decided " + formatTime(request.decidedAt) : "", request.decidedBy && (request.decidedBy.name || request.decidedBy.email) ? "by " + (request.decidedBy.name || request.decidedBy.email) : request.reviewerRole ? "Reviewer: " + roleLabel(request.reviewerRole) : ""].filter(Boolean).join(" · ");
-            tr.appendChild(makeCell(details || "—", "request-decision-details"));
-            const actions = document.createElement("td"); actions.className = "td-actions";
+
+            const statusCell = document.createElement("td");
+            statusCell.appendChild(makeBadge(
+                requestStatusLabel(request.status),
+                "badge-status badge-" + (request.status || "pending")
+            ));
+            tr.appendChild(statusCell);
+
+            const details = request.reason
+                ? request.reason
+                : request.decisionNote
+                    ? "Decision: " + request.decisionNote
+                    : "—";
+            tr.appendChild(makeCell(details, "request-decision-details"));
+
+            const actions = document.createElement("td");
+            actions.className = "td-actions request-actions";
+
             if (request.status === "pending" && request.requesterId !== state.user.id && request.requestType === "document_owner_upgrade") {
-                const approve = actionButton("Approve", "btn-action", () => showApproveEditor(actions, request));
-                approve.setAttribute("aria-label", "Approve request from " + (requester.name || requester.email || "requester"));
-                const reject = actionButton("Reject", "btn-action danger", () => showRejectEditor(actions, request));
-                reject.setAttribute("aria-label", "Reject request from " + (requester.name || requester.email || "requester"));
+                const approve = actionButton("Approve", "btn-action", () => openAdminDecisionModal("approve", request));
+                approve.setAttribute("aria-label", "Approve request from " + requesterLabel(request));
+                const reject = actionButton("Reject", "btn-action danger", () => openAdminDecisionModal("reject", request));
+                reject.setAttribute("aria-label", "Reject request from " + requesterLabel(request));
                 actions.append(approve, reject);
             } else if (request.status === "pending") {
-                actions.textContent = request.requesterId === state.user.id ? "Self-review is not allowed" : "No enabled review action";
-            } else actions.textContent = "—";
+                const note = document.createElement("span");
+                note.className = "action-note";
+                note.textContent = request.requesterId === state.user.id
+                    ? "Self-review is not allowed."
+                    : "No enabled review action.";
+                actions.appendChild(note);
+            }
+
+            const detailsButton = actionButton("View details", "btn-action", () => openAdminRequestDetails(request));
+            detailsButton.setAttribute("aria-label", "View details for request from " + requesterLabel(request));
+            actions.appendChild(detailsButton);
+
             tr.appendChild(actions);
             tbody.appendChild(tr);
         });
     }
 
-    function showApproveEditor(container, request) {
-        clear(container);
-        const form = document.createElement("form"); form.className = "request-approve-form";
-        const label = document.createElement("label"); label.textContent = "Approval reason (required)";
-        const input = document.createElement("textarea"); input.id = "request-approval-reason-" + request.id; label.htmlFor = input.id; input.maxLength = 500; input.rows = 2;
-        const error = document.createElement("p"); error.className = "field-error hidden"; error.setAttribute("aria-live", "polite");
-        const confirm = document.createElement("button"); confirm.type = "submit"; confirm.className = "btn-action"; confirm.textContent = "Confirm approve";
-        const cancel = actionButton("Cancel", "btn-action", () => { container.textContent = ""; });
-        form.append(label, input, error, confirm, cancel); container.appendChild(form);
-        form.addEventListener("submit", (event) => {
-            event.preventDefault();
-            const reason = input.value;
-            const reasonError = validateReason(reason, "Approval reason");
-            if (reasonError) {
-                error.textContent = reasonError;
-                error.classList.remove("hidden");
-                input.focus();
-                return;
-            }
-            error.textContent = "";
-            error.classList.add("hidden");
-            decideAdminRequest(request, "approve", reason.trim(), confirm);
-        });
-        input.focus();
+    function openAdminDecisionModal(action, request) {
+        if (!request || request.status !== "pending") {
+            toast("This request is no longer pending. Refreshing the list.", "error");
+            loaders["admin-requests"]();
+            return;
+        }
+
+        const approve = action === "approve";
+        const modalId = approve ? "admin-approve-modal" : "admin-reject-modal";
+        const idField = el(approve ? "admin-approve-request-id" : "admin-reject-request-id");
+        const desc = el(approve ? "admin-approve-desc" : "admin-reject-desc");
+        const input = el(approve ? "admin-approve-reason" : "admin-reject-note");
+        const errorId = approve ? "admin-approve-error" : "admin-reject-error";
+        const fieldErrorId = approve ? "admin-approve-reason-error" : "admin-reject-note-error";
+        const inputId = approve ? "admin-approve-reason" : "admin-reject-note";
+        const counterId = approve ? "admin-approve-counter" : "admin-reject-counter";
+
+        adminDecisionTarget = { action, id: request.id };
+        if (idField) idField.value = request.id;
+        if (desc) {
+            desc.textContent = (approve
+                ? "Approve the " + requestTypeLabel(request.requestType) + " request from "
+                : "Reject the " + requestTypeLabel(request.requestType) + " request from ") +
+                requesterLabel(request) + "?" +
+                (approve
+                    ? " The role changes only after the server confirms this decision."
+                    : " The requester keeps their current role.");
+        }
+        if (input) input.value = "";
+        setMessage(el(errorId), null);
+        setFieldError(inputId, fieldErrorId, "");
+        updateCharCounter(inputId, counterId);
+        openModal(modalId);
     }
 
-    function showRejectEditor(container, request) {
-        clear(container);
-        const form = document.createElement("form"); form.className = "request-reject-form";
-        const label = document.createElement("label"); label.textContent = "Rejection note (optional)";
-        const input = document.createElement("textarea"); input.id = "request-rejection-note-" + request.id; label.htmlFor = input.id; input.maxLength = 500; input.rows = 2;
-        const confirm = document.createElement("button"); confirm.type = "submit"; confirm.className = "btn-action danger"; confirm.textContent = "Confirm reject";
-        const cancel = actionButton("Cancel", "btn-action", () => { container.textContent = ""; });
-        form.append(label, input, confirm, cancel); container.appendChild(form);
-        form.addEventListener("submit", (event) => { event.preventDefault(); decideAdminRequest(request, "reject", input.value.trim(), confirm); });
-        input.focus();
+    function openAdminRequestDetails(request) {
+        const requester = request.requester || {};
+        const decidedBy = request.decidedBy || null;
+
+        setNodeText("request-detail-requester", requester.name || "—");
+        setNodeText("request-detail-email", requester.email || "—");
+        setNodeText("request-detail-current-role", requester.role ? roleLabel(requester.role) : "—");
+        setNodeText("request-detail-type", requestTypeLabel(request.requestType));
+        setNodeText("request-detail-requested-role", request.requestedRole ? roleLabel(request.requestedRole) : "—");
+        setNodeText("request-detail-submitted", formatTime(request.submittedAt));
+        setNodeText("request-detail-status", requestStatusLabel(request.status));
+        setNodeText("request-detail-reason", request.reason || "Not provided");
+        setNodeText("request-detail-decision", request.decisionNote || "No decision note");
+        setNodeText(
+            "request-detail-decided-by",
+            decidedBy ? (decidedBy.name || decidedBy.email || "—") : "—"
+        );
+        setNodeText("request-detail-decided-at", request.decidedAt ? formatTime(request.decidedAt) : "—");
+        setNodeText("request-detail-next-eligible", request.nextEligibleAt ? formatTime(request.nextEligibleAt) : "—");
+
+        openModal("admin-request-details-modal");
     }
 
-    async function decideAdminRequest(request, action, decisionNote, button) {
-        await withBusy(button, async () => {
+    async function submitAdminDecision(action) {
+        const approve = action === "approve";
+        const errorId = approve ? "admin-approve-error" : "admin-reject-error";
+        const inputId = approve ? "admin-approve-reason" : "admin-reject-note";
+        const fieldErrorId = approve ? "admin-approve-reason-error" : "admin-reject-note-error";
+        const confirmId = approve ? "admin-approve-confirm" : "admin-reject-confirm";
+        const modalId = approve ? "admin-approve-modal" : "admin-reject-modal";
+        const input = el(inputId);
+        const confirm = el(confirmId);
+        const target = adminDecisionTarget;
+
+        if (!target || target.action !== action || !input || !confirm) {
+            setMessage(el(errorId), "This dialog is no longer connected to a request. Close it and refresh the list.", true);
+            return;
+        }
+
+        const value = input.value;
+        const problem = approve
+            ? validateReason(value, "Approval reason")
+            : validateOptionalNote(value, "Rejection note");
+        if (problem) {
+            setFieldError(inputId, fieldErrorId, problem);
+            input.focus();
+            return;
+        }
+
+        setMessage(el(errorId), null);
+        setFieldError(inputId, fieldErrorId, "");
+        const requestId = target.id;
+        const originalText = confirm.textContent;
+        const expected = approve ? "approved" : "rejected";
+
+        await withBusy(confirm, async () => {
+            confirm.textContent = approve ? "Approving…" : "Rejecting…";
             try {
-                const result = await api("POST", "/api/admin/requests/" + encodeURIComponent(request.id) + "/" + action, { decisionNote });
-                const expected = action === "approve" ? "approved" : "rejected";
-                if (!result || !result.request || result.request.status !== expected) throw new Error("The server did not confirm the decision. Refresh to check the request status.");
+                const result = await api(
+                    "POST",
+                    "/api/admin/requests/" + encodeURIComponent(requestId) + "/" + action,
+                    { decisionNote: value.trim() }
+                );
+                if (!result || !result.request || result.request.status !== expected) {
+                    throw new Error("The server did not confirm the decision. Refresh to check the request status.");
+                }
+
+                adminDecisionTarget = null;
+                closeModal(modalId);
                 toast("Request " + expected + ".", "success");
+                announce("Request " + expected + ".");
                 await loaders["admin-requests"]();
             } catch (error) {
-                setMessage(el("admin-requests-error"), error.message || "The request was not changed.", true);
+                setMessage(el(errorId), error.message || "The request was not changed.", true);
+                if (error && (error.status === 404 || error.status === 409)) {
+                    loaders["admin-requests"]();
+                }
+            } finally {
+                confirm.textContent = originalText;
             }
         });
     }
@@ -2178,22 +2428,39 @@
         if (!state.user || state.user.role !== "admin") return;
         const serial = ++adminRequestsSerial;
         setMessage(el("admin-requests-error"), null);
-        loadingRow(el("admin-requests-tbody"), "Loading requests…", 7);
+        setAdminRequestsBusy(true);
+        loadingRow(el("admin-requests-tbody"), "Loading requests…", 6);
         el("requests-result-count").textContent = "Loading requests…";
         try {
-            const params = new URLSearchParams({ status: el("requests-status-filter").value, limit: "100" });
-            const type = el("requests-type-filter").value; const search = el("requests-search").value.trim();
-            if (type) params.set("type", type); if (search) params.set("search", search);
-            const [list] = await Promise.all([api("GET", "/api/admin/requests?" + params.toString()), loadAdminRequestCounts()]);
+            const params = new URLSearchParams({
+                status: el("requests-status-filter").value || "all",
+                limit: "100"
+            });
+            const type = el("requests-type-filter").value;
+            const search = el("requests-search").value.trim();
+            if (type) params.set("type", type);
+            if (search) params.set("search", search);
+
+            // A failed counter must never blank the list; the counters show
+            // their own unavailable state instead.
+            const [list] = await Promise.all([
+                api("GET", "/api/admin/requests?" + params.toString()),
+                loadAdminRequestCounts().catch(() => null)
+            ]);
             if (serial !== adminRequestsSerial) return;
-            if (!Array.isArray(list.requests) || !Number.isFinite(Number(list.total))) throw new Error("The server returned an invalid request list.");
+            if (!Array.isArray(list.requests) || !Number.isFinite(Number(list.total))) {
+                throw new Error("The server returned an invalid request list.");
+            }
             renderAdminRequestRows(list.requests);
-            el("requests-result-count").textContent = list.total + (Number(list.total) === 1 ? " request" : " requests");
+            el("requests-result-count").textContent =
+                list.total + (Number(list.total) === 1 ? " request" : " requests");
         } catch (error) {
             if (serial !== adminRequestsSerial) return;
-            emptyRow(el("admin-requests-tbody"), "Requests could not be loaded.", 7);
+            emptyRow(el("admin-requests-tbody"), "Requests could not be loaded.", 6);
             el("requests-result-count").textContent = "Request list unavailable";
             setMessage(el("admin-requests-error"), error.message || "Unable to load requests. Use Refresh to retry.", true);
+        } finally {
+            if (serial === adminRequestsSerial) setAdminRequestsBusy(false);
         }
     };
 
@@ -2282,9 +2549,11 @@
                     actionsCell.className = "td-actions";
 
                     if (user.id !== state.user.id && user.role !== "admin") {
-                        actionsCell.appendChild(
-                            actionButton("Change role", "btn-action", () => openRoleModal(user))
-                        );
+                        if (user.role === "viewer") {
+                            actionsCell.appendChild(
+                                actionButton("Change role", "btn-action", () => openRoleModal(user))
+                            );
+                        }
                         actionsCell.appendChild(
                             user.is_disabled
                                 ? actionButton("Enable", "btn-action", () => confirmEnable(user))
@@ -2381,8 +2650,17 @@
         const select = el("role-select");
         Array.from(select.options).forEach((option) => {
             option.disabled = option.value === user.role;
+            option.hidden = user.role === "document_owner" && option.value === "viewer";
         });
-        select.value = user.role === "viewer" ? "document_owner" : "viewer";
+        select.value = "document_owner";
+
+        const roleHint = select.nextElementSibling;
+        if (roleHint) {
+            roleHint.textContent = user.role === "document_owner"
+                ? "Document Owner accounts cannot be downgraded to Viewer."
+                : "Viewer accounts may be promoted to Document Owner here. Admin accounts are protected.";
+        }
+        el("role-save-btn").disabled = user.role !== "viewer";
 
         el("role-reason").value = "";
         setFieldError("role-reason", "role-reason-error", "");
@@ -2870,63 +3148,248 @@
         }
     }
 
-    // ── Profile: authenticated request history ──────────────────────────────────
-    let myRequestsSerial = 0;
+    // ── Dedicated role-request pages ───────────────────────────────────────────
+    const requestPageSerial = { "request-owner": 0 };
 
-    function renderMyRequests(requests) {
-        const tbody = el("my-requests-tbody"); clear(tbody);
-        const roleRequests = requests.filter((request) => request.requestType === "document_owner_upgrade");
-        setHidden(el("my-requests-empty"), requests.length !== 0);
-        requests.forEach((request) => {
-            const tr = document.createElement("tr");
-            const type = request.requestType === "document_owner_upgrade" ? "Document Owner upgrade" : request.requestType || "Request";
-            tr.appendChild(makeCell(type));
-            tr.appendChild(makeCell(request.requestedRole ? roleLabel(request.requestedRole) : request.targetResourceId || request.requestedPermission || "—"));
-            const statusCell = document.createElement("td"); statusCell.appendChild(makeBadge(requestStatusLabel(request.status), "badge-status badge-" + request.status)); tr.appendChild(statusCell);
-            tr.appendChild(makeCell(formatTime(request.submittedAt)));
-            tr.appendChild(makeCell(request.decidedAt ? formatTime(request.decidedAt) : "—"));
-            const detail = [request.decisionNote ? "Note: " + request.decisionNote : "", request.reviewerRole ? "Reviewer role: " + roleLabel(request.reviewerRole) : "", request.reviewerUserId ? "Reviewer ID: " + request.reviewerUserId : "", request.nextEligibleAt ? "Eligible to re-request: " + formatTime(request.nextEligibleAt) : ""].filter(Boolean).join(" · ");
-            tr.appendChild(makeCell(detail || "—", "request-decision-details"));
-            const action = document.createElement("td");
-            if (request.status === "pending" && request.requestType === "document_owner_upgrade") {
-                const cancel = actionButton("Cancel", "btn-action danger", (event) => cancelMyRequest(request, event.currentTarget));
-                cancel.setAttribute("aria-label", "Cancel your pending Document Owner request"); action.appendChild(cancel);
-            } else action.textContent = "—";
-            tr.appendChild(action); tbody.appendChild(tr);
-        });
-        const pending = roleRequests.some((request) => request.status === "pending");
-        const cooldownRequest = roleRequests.find((request) => request.status === "rejected" && request.nextEligibleAt && new Date(request.nextEligibleAt).getTime() > Date.now());
-        const formAllowed = state.user && state.user.role === "viewer" && !pending && !cooldownRequest;
-        el("role-request-submit").disabled = !formAllowed;
-        const reason = el("role-request-disabled-reason");
-        reason.textContent = pending ? "A request is pending review. You can submit another after it is resolved or cancelled." : cooldownRequest ? "You can request again after " + formatTime(cooldownRequest.nextEligibleAt) + ". This time is informational; the server decides eligibility." : state.user && state.user.role !== "viewer" ? "Only Viewer accounts can request Document Owner access." : "The server enforces request eligibility.";
-        el("my-requests-eligibility").textContent = cooldownRequest ? "Next eligible re-request time: " + formatTime(cooldownRequest.nextEligibleAt) + "." : "";
+    function requestHistoryNodes(page) {
+        return {
+            loading: el(page + "-history-loading"),
+            content: el(page + "-history-content"),
+            error: el(page + "-history-error"),
+            retry: el(page + "-history-retry"),
+            tbody: el(page + "-history-tbody")
+        };
     }
 
-    async function loadMyRequests() {
-        if (!state.user) return;
-        const serial = ++myRequestsSerial;
-        setHidden(el("my-requests-loading"), false); setHidden(el("my-requests-content"), true); setHidden(el("my-requests-retry"), true); setMessage(el("my-requests-error"), null);
-        try {
-            const data = await api("GET", "/api/requests/mine");
-            if (serial !== myRequestsSerial) return;
-            if (!data || !Array.isArray(data.requests)) throw new Error("The server returned an invalid request list.");
-            renderMyRequests(data.requests); setHidden(el("my-requests-loading"), true); setHidden(el("my-requests-content"), false);
-        } catch (error) {
-            if (serial !== myRequestsSerial) return;
-            setHidden(el("my-requests-loading"), true); setHidden(el("my-requests-content"), true); setMessage(el("my-requests-error"), error.message || "Unable to load your requests.", true); setHidden(el("my-requests-retry"), false);
+    function requestDecisionSummary(request) {
+        return [
+            request.decisionNote ? "Note: " + request.decisionNote : "",
+            request.reviewerRole ? "Reviewer role: " + roleLabel(request.reviewerRole) : "",
+            request.nextEligibleAt ? "Eligible to re-request: " + formatTime(request.nextEligibleAt) : ""
+        ].filter(Boolean).join(" · ");
+    }
+
+    function renderRequestHistory(page, requests) {
+        const nodes = requestHistoryNodes(page);
+        clear(nodes.tbody);
+        if (!requests.length) {
+            emptyRow(nodes.tbody, "You have not submitted any requests yet.", 7);
+            return;
+        }
+
+        requests.forEach((request) => {
+            const tr = document.createElement("tr");
+            tr.appendChild(makeCell(requestTypeLabel(request.requestType)));
+            tr.appendChild(makeCell(request.requestedRole ? roleLabel(request.requestedRole) : "—"));
+
+            const statusCell = document.createElement("td");
+            statusCell.appendChild(makeBadge(
+                requestStatusLabel(request.status),
+                "badge-status badge-" + (request.status || "pending")
+            ));
+            tr.appendChild(statusCell);
+
+            tr.appendChild(makeCell(formatTime(request.submittedAt)));
+            tr.appendChild(makeCell(request.decidedAt ? formatTime(request.decidedAt) : "—"));
+            tr.appendChild(makeCell(requestDecisionSummary(request) || "—", "request-decision-details"));
+
+            const action = document.createElement("td");
+            if (request.status === "pending") {
+                const cancel = actionButton(
+                    "Cancel",
+                    "btn-action danger",
+                    (event) => cancelHistoryRequest(page, request, event.currentTarget)
+                );
+                cancel.setAttribute("aria-label", "Cancel your pending request");
+                action.appendChild(cancel);
+            } else {
+                action.textContent = "—";
+            }
+            tr.appendChild(action);
+            nodes.tbody.appendChild(tr);
+        });
+    }
+
+    function updateOwnerRequestForm(requests) {
+        const submit = el("request-owner-submit");
+        if (!submit) return;
+
+        const roleRequests = requests.filter((request) =>
+            request.requestType === "document_owner_upgrade"
+        );
+        const pending = roleRequests.find((request) => request.status === "pending");
+        const cooldown = roleRequests.find((request) =>
+            request.status === "rejected" &&
+            request.nextEligibleAt &&
+            new Date(request.nextEligibleAt).getTime() > Date.now()
+        );
+        const isViewer = Boolean(state.user && state.user.role === "viewer");
+
+        submit.disabled = !isViewer || Boolean(pending) || Boolean(cooldown);
+
+        const reason = el("request-owner-disabled-reason");
+        if (reason) {
+            if (!isViewer) {
+                reason.textContent = "Only Viewer accounts can request Document Owner access.";
+            } else if (pending) {
+                reason.textContent = "You already have a pending Document Owner request. You can submit another after it is resolved or cancelled.";
+            } else if (cooldown) {
+                reason.textContent = "You can request again after " + formatTime(cooldown.nextEligibleAt) + ". The server decides final eligibility.";
+            } else {
+                reason.textContent = "The server decides eligibility and records every submission.";
+            }
+        }
+
+        const eligibility = el("request-owner-eligibility");
+        if (eligibility) {
+            eligibility.textContent = cooldown
+                ? "Next eligible re-request time: " + formatTime(cooldown.nextEligibleAt) + "."
+                : "";
         }
     }
 
-    async function cancelMyRequest(request, button) {
+    async function loadRequestHistory(page) {
+        if (!state.user) return;
+        const nodes = requestHistoryNodes(page);
+        const serial = ++requestPageSerial[page];
+
+        setHidden(nodes.loading, false);
+        setHidden(nodes.content, true);
+        setHidden(nodes.retry, true);
+        setMessage(nodes.error, null);
+
+        if (page === "request-owner") {
+            const submit = el("request-owner-submit");
+            if (submit) submit.disabled = true;
+            const reason = el("request-owner-disabled-reason");
+            if (reason) reason.textContent = "Checking your eligibility…";
+        }
+
+        try {
+            const data = await api("GET", "/api/requests/mine");
+            if (serial !== requestPageSerial[page]) return;
+            if (!data || !Array.isArray(data.requests)) {
+                throw new Error("The server returned an invalid request list.");
+            }
+
+            renderRequestHistory(page, data.requests);
+            setHidden(nodes.loading, true);
+            setHidden(nodes.content, false);
+            if (page === "request-owner") updateOwnerRequestForm(data.requests);
+        } catch (error) {
+            if (serial !== requestPageSerial[page]) return;
+            setHidden(nodes.loading, true);
+            setHidden(nodes.content, true);
+            setMessage(nodes.error, error.message || "Unable to load your requests.", true);
+            setHidden(nodes.retry, false);
+
+            if (page === "request-owner") {
+                const submit = el("request-owner-submit");
+                if (submit) submit.disabled = true;
+                const reason = el("request-owner-disabled-reason");
+                if (reason) reason.textContent = "Eligibility could not be checked. Retry the request history.";
+            }
+        }
+    }
+
+    async function cancelHistoryRequest(page, request, button) {
+        let cancelled = false;
         await withBusy(button, async () => {
             try {
-                const result = await api("POST", "/api/requests/" + encodeURIComponent(request.id) + "/cancel", {});
-                if (!result || !result.request || result.request.status !== "cancelled") throw new Error("The server did not confirm cancellation. Refresh to check the request status.");
-                await loadMyRequests();
-            } catch (error) { setMessage(el("my-requests-error"), error.message || "The request could not be cancelled.", true); }
+                const result = await api(
+                    "POST",
+                    "/api/requests/" + encodeURIComponent(request.id) + "/cancel",
+                    {}
+                );
+                if (!result || !result.request || result.request.status !== "cancelled") {
+                    throw new Error("The server did not confirm cancellation. Refresh to check the request status.");
+                }
+                cancelled = true;
+            } catch (error) {
+                setMessage(
+                    requestHistoryNodes(page).error,
+                    error.message || "The request could not be cancelled.",
+                    true
+                );
+            }
         });
+
+        if (cancelled) {
+            toast("Request cancelled.", "success");
+            announce("Request cancelled.");
+            await loadRequestHistory(page);
+        }
     }
+
+    async function submitOwnerRequest(event) {
+        event.preventDefault();
+        const form = el("request-owner-form");
+        const feedback = el("request-owner-feedback");
+        const reasonInput = el("request-owner-reason");
+        const submit = el("request-owner-submit");
+
+        setMessage(feedback, null);
+        if (!form || !reasonInput || !submit || submit.disabled) return;
+
+        const reason = reasonInput.value.trim();
+        const problem = validateOptionalNote(reason, "Reason");
+        if (problem) {
+            setMessage(feedback, problem, true);
+            reasonInput.focus();
+            return;
+        }
+
+        let outcome = null;
+        await withBusy(submit, async () => {
+            try {
+                const result = await api("POST", "/api/requests", {
+                    requestType: "document_owner_upgrade",
+                    reason
+                });
+                if (!result || !result.request || result.request.status !== "pending") {
+                    throw new Error("The server did not confirm submission. Refresh your requests to check the status.");
+                }
+                outcome = { success: true };
+            } catch (error) {
+                outcome = { error };
+            }
+        });
+
+        if (!outcome) return;
+
+        if (outcome.success) {
+            form.reset();
+            updateCharCounter("request-owner-reason", "request-owner-counter");
+            await loadRequestHistory("request-owner");
+            setMessage(
+                feedback,
+                "Your Document Owner request was submitted and is pending review.",
+                false
+            );
+            toast("Your Document Owner request was submitted.", "success");
+            announce("Your Document Owner request was submitted.");
+            return;
+        }
+
+        const error = outcome.error;
+        if (error && (error.status === 409 || error.status === 429)) {
+            await loadRequestHistory("request-owner");
+        }
+        setMessage(feedback, error.message || "Your request was not submitted.", true);
+    }
+
+    loaders["request-owner"] = function loadRequestOwnerPage() {
+        if (!state.user) return;
+        setMessage(el("request-owner-feedback"), null);
+        const submit = el("request-owner-submit");
+        if (submit) submit.disabled = true;
+        const reason = el("request-owner-disabled-reason");
+        if (reason) reason.textContent = "Checking your eligibility…";
+        const eligibility = el("request-owner-eligibility");
+        if (eligibility) eligibility.textContent = "";
+        updateCharCounter("request-owner-reason", "request-owner-counter");
+        loadRequestHistory("request-owner");
+    };
 
     // ── Profile ────────────────────────────────────────────────────────────────
 
@@ -2938,7 +3401,6 @@
         el("profile-created").value = formatDate(state.user.created_at);
         setMessage(el("profile-error"), null);
         setMessage(el("profile-success"), null);
-        loadMyRequests();
     };
 
     // ── Enter / leave the app ──────────────────────────────────────────────────
@@ -3387,28 +3849,45 @@
             });
         });
 
-        const roleRequestForm = el("role-request-form");
-        roleRequestForm.addEventListener("submit", async (event) => {
-            event.preventDefault();
-            setMessage(el("role-request-feedback"), null);
-            const reason = el("role-request-justification").value.trim();
-            if (reason.length > 500) {
-                setMessage(el("role-request-feedback"), "Reason must be at most 500 characters.", true);
-                return;
-            }
-            const button = el("role-request-submit");
-            await withBusy(button, async () => {
-                try {
-                    const result = await api("POST", "/api/requests", { requestType: "document_owner_upgrade", reason });
-                    if (!result || !result.request || result.request.status !== "pending") throw new Error("The server did not confirm submission. Refresh your requests to check status.");
-                    roleRequestForm.reset(); toast("Your Owner access request was submitted.", "success"); await loadMyRequests();
-                } catch (error) {
-                    setMessage(el("role-request-feedback"), error.message || "Your request was not submitted.", true);
-                    if (error.status === 409 || error.status === 429) await loadMyRequests();
-                }
+        // ── Viewer dashboard shortcuts ──
+        const viewerShared = el("btn-viewer-shared");
+        if (viewerShared) {
+            viewerShared.addEventListener("click", () => switchView("shared"));
+        }
+        const viewerRequestOwner = el("btn-viewer-request-owner");
+        if (viewerRequestOwner) {
+            viewerRequestOwner.addEventListener("click", () => switchView("request-owner"));
+        }
+
+        // ── Dedicated role-request pages ──
+        const ownerRequestForm = el("request-owner-form");
+        if (ownerRequestForm) {
+            ownerRequestForm.addEventListener("submit", submitOwnerRequest);
+        }
+        const ownerHistoryRetry = el("request-owner-history-retry");
+        if (ownerHistoryRetry) {
+            ownerHistoryRetry.addEventListener("click", () => loadRequestHistory("request-owner"));
+        }
+        bindCharCounter("request-owner-reason", "request-owner-counter");
+
+        // ── Admin Requests ──
+        const approveForm = el("admin-approve-form");
+        if (approveForm) {
+            approveForm.addEventListener("submit", (event) => {
+                event.preventDefault();
+                submitAdminDecision("approve");
             });
-        });
-        el("my-requests-retry").addEventListener("click", loadMyRequests);
+        }
+        const rejectForm = el("admin-reject-form");
+        if (rejectForm) {
+            rejectForm.addEventListener("submit", (event) => {
+                event.preventDefault();
+                submitAdminDecision("reject");
+            });
+        }
+        bindCharCounter("admin-approve-reason", "admin-approve-counter");
+        bindCharCounter("admin-reject-note", "admin-reject-counter");
+
         el("admin-requests-retry").addEventListener("click", () => loaders["admin-requests"]());
         el("requests-status-filter").addEventListener("change", () => loaders["admin-requests"]());
         el("requests-type-filter").addEventListener("change", () => loaders["admin-requests"]());

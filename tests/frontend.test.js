@@ -182,6 +182,15 @@ describe("TrustVault Frontend: static contract against the approved v3 PDFs", ()
             expect(landingJs).not.toMatch(/\bfetch\s*\(/);
             expect(landingJs).not.toContain("/api/");
         });
+
+        it("keeps the preview role-scoped and combines product and feature content", () => {
+            expect(landingHtml).toContain('class="product product-features" id="features"');
+            expect(landingHtml).toContain('class="product-preview-column"');
+            expect(landingHtml).toContain('class="features-panel"');
+            expect(landingHtml).toContain('class="principle-icon"');
+            expect(landingHtml).not.toContain("Admin only");
+            expect(landingHtml).not.toContain("Create account");
+        });
     });
 
     // ── 2. Phase 1 — split-panel auth, no public role choice ─────────────────
@@ -250,6 +259,7 @@ describe("TrustVault Frontend: static contract against the approved v3 PDFs", ()
                     "shared",
                     "upload",
                     "search",
+                    "request-owner",
                     "admin-audit",
                     "admin-users",
                     "admin-requests"
@@ -257,8 +267,8 @@ describe("TrustVault Frontend: static contract against the approved v3 PDFs", ()
             );
         });
 
-        it("gives Admin: Dashboard, Shared with me, Search, Audit log, Users — and no Upload", () => {
-            expect(navMatrix.dashboard).toEqual(["admin", "document_owner"]);
+        it("gives Admin: Dashboard, Shared with me, Search, Audit log, Users and Requests — and no Upload", () => {
+            expect(navMatrix.dashboard).toEqual(["admin", "document_owner", "viewer"]);
             expect(navMatrix.shared).toEqual(["admin", "document_owner", "viewer"]);
             expect(navMatrix.search).toEqual(["admin", "document_owner", "viewer"]);
             expect(navMatrix["admin-audit"]).toEqual(["admin"]);
@@ -267,9 +277,10 @@ describe("TrustVault Frontend: static contract against the approved v3 PDFs", ()
             expect(navMatrix.upload).toEqual(["document_owner"]);
             expect(navMatrix.upload).not.toContain("admin");
             expect(navMatrix.documents).not.toContain("admin");
+            expect(navMatrix["request-owner"]).not.toContain("admin");
         });
 
-        it("gives Document Owner: Dashboard, My documents, Shared with me, Upload, Search", () => {
+        it("gives Document Owner: Dashboard, My documents, Shared with me, Upload and Search", () => {
             expect(navMatrix.dashboard).toContain("document_owner");
             expect(navMatrix.documents).toEqual(["document_owner"]);
             expect(navMatrix.shared).toContain("document_owner");
@@ -277,13 +288,39 @@ describe("TrustVault Frontend: static contract against the approved v3 PDFs", ()
             expect(navMatrix.search).toContain("document_owner");
             expect(navMatrix["admin-audit"]).not.toContain("document_owner");
             expect(navMatrix["admin-users"]).not.toContain("document_owner");
+            expect(navMatrix["admin-requests"]).not.toContain("document_owner");
+            expect(navMatrix["request-owner"]).not.toContain("document_owner");
         });
 
-        it("gives Viewer: Shared with me and Search only", () => {
+        it("gives Viewer: Dashboard, Shared with me, Search and Request Document Owner Access", () => {
             const viewerViews = Object.keys(navMatrix).filter((view) =>
                 navMatrix[view].includes("viewer")
             );
-            expect(viewerViews.sort()).toEqual(["search", "shared"]);
+            expect(viewerViews.sort()).toEqual([
+                "dashboard",
+                "request-owner",
+                "search",
+                "shared"
+            ]);
+            expect(navMatrix["admin-requests"]).not.toContain("viewer");
+        });
+
+        it("keeps the approved sidebar order for each role", () => {
+            const order = Array.from(
+                indexHtml.matchAll(/class="nav-item"[^>]*data-view="([^"]+)"/g)
+            ).map((match) => match[1]);
+
+            expect(order).toEqual([
+                "dashboard",
+                "documents",
+                "shared",
+                "upload",
+                "search",
+                "request-owner",
+                "admin-audit",
+                "admin-users",
+                "admin-requests"
+            ]);
         });
 
         it("has no Profile and no Admin entry in the sidebar", () => {
@@ -349,6 +386,7 @@ describe("TrustVault Frontend: static contract against the approved v3 PDFs", ()
             "view-doc-edit",
             "view-doc-not-found",
             "view-profile",
+            "view-request-owner",
             "view-admin-audit",
             "view-admin-users",
             "view-admin-requests",
@@ -393,16 +431,35 @@ describe("TrustVault Frontend: static contract against the approved v3 PDFs", ()
             "admin-users-status-filter",
             "admin-users-clear-filters",
             "admin-users-result-count",
-            "my-requests",
-            "my-requests-tbody",
-            "my-requests-retry",
-            "role-request-form",
-            "role-request-justification",
-            "role-request-submit",
+            "request-owner-form",
+            "request-owner-reason",
+            "request-owner-counter",
+            "request-owner-submit",
+            "request-owner-disabled-reason",
+            "request-owner-eligibility",
+            "request-owner-history-tbody",
+            "request-owner-history-retry",
+            "requests-search",
+            "requests-status-filter",
+            "requests-type-filter",
+            "requests-result-count",
             "requests-count-pending",
             "requests-count-approved",
             "requests-count-rejected",
+            "admin-requests-table",
             "admin-requests-tbody",
+            "admin-approve-modal",
+            "admin-approve-form",
+            "admin-approve-reason",
+            "admin-approve-counter",
+            "admin-approve-confirm",
+            "admin-reject-modal",
+            "admin-reject-form",
+            "admin-reject-note",
+            "admin-reject-counter",
+            "admin-reject-confirm",
+            "admin-request-details-modal",
+            "admin-request-details-body",
             "user-avatar-char",
             "sidebar-role-text",
             "btn-account",
@@ -735,11 +792,16 @@ describe("TrustVault Frontend: static contract against the approved v3 PDFs", ()
     // ── 8b. The Viewer screens of the v3 PDF ───────────────────────────────────
 
     describe("8b. The Viewer screens of the v3 PDF", () => {
-        it("gives the Viewer only Shared with me and Search", () => {
+        it("gives the Viewer Dashboard, Shared with me, Search and the role-request page", () => {
             const viewerViews = Object.keys(navMatrix).filter((view) =>
                 navMatrix[view].includes("viewer")
             );
-            expect(viewerViews.sort()).toEqual(["search", "shared"]);
+            expect(viewerViews.sort()).toEqual([
+                "dashboard",
+                "request-owner",
+                "search",
+                "shared"
+            ]);
         });
 
         it("says on the Shared-with-me screen what the list holds", () => {
@@ -829,31 +891,96 @@ describe("TrustVault Frontend: static contract against the approved v3 PDFs", ()
         });
     });
 
-    // ── 11. Role upgrade request UI ───────────────────────────────────────────
+    // ── 11. Role-request pages, profiles and Admin Requests ───────────────────
 
-    describe("11. The Requests UI", () => {
-        it("puts My Requests and Owner access submission on Profile", () => {
+    describe("11. Role-request pages, profiles and Admin Requests", () => {
+        it("keeps role-request forms and history off every profile", () => {
             const profile = /<section id="view-profile"[\s\S]*?<\/section>/.exec(indexHtml);
             expect(profile).toBeTruthy();
-            expect(profile[0]).toContain('id="my-requests"');
-            expect(profile[0]).toContain('id="role-request-submit"');
-            expect(indexHtml).toContain('id="my-requests-retry"');
-            expect(indexHtml).toMatch(/id="role-request-justification"[^>]*maxlength="500"/);
+            expect(profile[0]).not.toContain("request-owner-form");
+            expect(profile[0]).not.toContain("request-viewer-form");
+            expect(profile[0]).not.toContain("my-requests");
+            expect(profile[0]).not.toContain("role-request");
+            expect(profile[0]).toContain('id="profile-name"');
+            expect(profile[0]).toContain('id="profile-email"');
+            expect(profile[0]).toContain('id="profile-role"');
+            expect(profile[0]).toContain('id="profile-created"');
+            expect(profile[0]).toContain('id="password-form"');
         });
 
-        it("uses authenticated general request endpoints", () => {
+        it("gives the Viewer a dedicated Document Owner request page", () => {
+            const section = /<section id="view-request-owner"[\s\S]*?<\/section>/.exec(indexHtml);
+            expect(section).toBeTruthy();
+            expect(section[0]).toContain('id="request-owner-form"');
+            expect(section[0]).toContain('id="request-owner-reason"');
+            expect(section[0]).toContain('id="request-owner-counter"');
+            expect(section[0]).toContain('id="request-owner-submit"');
+            expect(section[0]).toContain('id="request-owner-history-tbody"');
+            expect(section[0]).toContain("My Requests");
+            expect(section[0]).toContain(
+                "Your role does not change until the request is approved."
+            );
+        });
+
+        it("removes the Document Owner downgrade request page and all of its controls", () => {
+            expect(indexHtml).not.toContain("request-viewer");
+            expect(indexHtml).not.toContain("Request Viewer Role");
+            expect(appJs).not.toContain("request-viewer");
+            expect(appJs).not.toContain("Self-service downgrade requests");
+        });
+
+        it("uses authenticated general request endpoints for submission, history and cancellation", () => {
             expect(appJs).toContain('api("GET", "/api/requests/mine")');
             expect(appJs).toContain('api("POST", "/api/requests"');
             expect(appJs).toContain('requestType: "document_owner_upgrade"');
-            expect(appJs).toContain('"/api/requests/" + encodeURIComponent(request.id) + "/cancel"');
+            expect(appJs).toContain(
+                '"/api/requests/" + encodeURIComponent(request.id) + "/cancel"'
+            );
         });
 
-        it("has a separate Admin Requests view and uses the general admin endpoints", () => {
+        it("has a separate Admin Requests view with real counts, filters and the six approved columns", () => {
             expect(navMatrix["admin-requests"]).toEqual(["admin"]);
             expect(indexHtml).toContain('id="nav-admin-requests-count"');
             expect(indexHtml).toContain('id="view-admin-requests"');
+            expect(indexHtml).toContain('id="requests-count-pending"');
+            expect(indexHtml).toContain('id="requests-count-approved"');
+            expect(indexHtml).toContain('id="requests-count-rejected"');
+            expect(indexHtml).toContain('id="requests-search"');
+            expect(indexHtml).toContain('id="requests-status-filter"');
+            expect(indexHtml).toContain('id="requests-type-filter"');
+            expect(indexHtml).toContain('id="requests-result-count"');
+
+            for (const heading of [
+                "Requester",
+                "Requested role",
+                "Submitted",
+                "Status",
+                "Request details",
+                "Actions"
+            ]) {
+                expect(indexHtml).toContain(">" + heading + "</th>");
+            }
+
             expect(appJs).toContain('"/api/admin/requests?" + params.toString()');
-            expect(appJs).toContain('"/api/admin/requests/" + encodeURIComponent(request.id) + "/" + action');
+            expect(appJs).toContain(
+                '"/api/admin/requests/" + encodeURIComponent(requestId) + "/" + action'
+            );
+        });
+
+        it("uses modals for approval, rejection and details instead of inline editors", () => {
+            expect(indexHtml).toContain('id="admin-approve-modal"');
+            expect(indexHtml).toContain('id="admin-reject-modal"');
+            expect(indexHtml).toContain('id="admin-request-details-modal"');
+            expect(indexHtml).toMatch(/id="admin-approve-reason"[^>]*required/);
+            expect(indexHtml).toContain('id="admin-approve-counter"');
+            expect(indexHtml).toContain('id="admin-reject-counter"');
+            expect(appJs).toContain("View details");
+            expect(appJs).toContain('openAdminDecisionModal("approve"');
+            expect(appJs).toContain('openAdminDecisionModal("reject"');
+            expect(appJs).toContain("openAdminRequestDetails");
+            expect(appJs).not.toContain("request-approve-form");
+            expect(appJs).not.toContain("showApproveEditor");
+            expect(appJs).not.toContain("showRejectEditor");
         });
 
         it("renders request-supplied content using text nodes", () => {

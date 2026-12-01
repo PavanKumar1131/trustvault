@@ -540,7 +540,7 @@ router.get("/users", async (req, res) => {
 // Role policy: the Admin console can only create Viewer or Document Owner
 // accounts. The admin role is deliberately not offered here: this API never
 // mints an administrator. Only an existing Admin account may perform the
-// guarded Viewer <-> Document Owner transitions.
+// guarded Viewer -> Document Owner promotions.
 //
 // Initial credential handling (documented decision, the design spec leaves it
 // open): the caller may pass an explicit `password`. When it does not, the
@@ -705,9 +705,9 @@ router.post("/users", async (req, res) => {
     }
 });
 
-// ── PATCH /api/admin/users/:id/role — Guarded Viewer <-> Owner transition ─────
-// The role, reason, legacy grants, pending-request resolution and audit rows
-// commit together in userManagementService.
+// ── PATCH /api/admin/users/:id/role — Guarded Viewer -> Owner promotion ───────
+// The role, reason, pending-request resolution and audit rows commit together
+// in userManagementService. Owner -> Viewer is an unsupported policy change.
 router.patch("/users/:id/role", async (req, res) => {
     const targetId = req.params.id;
 
@@ -718,8 +718,8 @@ router.patch("/users/:id/role", async (req, res) => {
     const { role, reason } = req.body || {};
     const targetRole = typeof role === "string" ? role.trim().toLowerCase() : "";
 
-    // Admin accounts are never minted here. Only the Viewer <-> Document
-    // Owner transition is supported; an Admin target is protected below.
+    // Admin accounts are never minted here. Viewer -> Document Owner is the
+    // only supported transition; an Admin target is protected below.
     if (!ASSIGNABLE_ROLES.includes(targetRole)) {
         await writeAuditLog(req, "admin_user_role_change", "denied", null, {
             targetUserId: targetId,

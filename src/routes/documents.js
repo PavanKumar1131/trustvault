@@ -539,8 +539,7 @@ router.get("/summary", requireAuth, async (req, res) => {
     try {
         setNoCacheHeaders(res);
 
-        // The dashboard aggregates Owner-only management data. A Viewer whose
-        // former documents now carry legacy Read grants must not see it.
+        // The dashboard aggregates Owner-only management data.
         if (req.user.role !== "document_owner") {
             return res.status(403).json({
                 message: "Access denied: document owner role required"

@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/css/styles.css?v=4.1">
+    <link rel="stylesheet" href="/css/styles.css?v=4.2">
 </head>
 <body>
     <!-- ═══════════════════════════════════════════════════════════════════════
@@ -125,7 +125,7 @@
 
             <nav class="sidebar-nav" aria-label="Main">
                 <!-- data-roles lists the server role values that may see the item. -->
-                <a href="#" class="nav-item" data-view="dashboard" data-roles="admin,document_owner" id="nav-dashboard" hidden>
+                <a href="#" class="nav-item" data-view="dashboard" data-roles="admin,document_owner,viewer" id="nav-dashboard" hidden>
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
                     <span>Dashboard</span>
                 </a>
@@ -145,7 +145,10 @@
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
                     <span>Search</span>
                 </a>
-
+                <a href="#" class="nav-item" data-view="request-owner" data-roles="viewer" id="nav-request-owner" hidden>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg>
+                    <span>Request Document Owner Access</span>
+                </a>
                 <!-- Admin-only section -->
                 <div class="nav-section-header hidden" id="nav-section-admin">ADMIN ONLY</div>
                 <a href="#" class="nav-item" data-view="admin-audit" data-roles="admin" id="nav-admin-audit" hidden>
@@ -254,6 +257,53 @@
                                 </tbody>
                             </table>
                         </div>
+                    </div>
+                </div>
+
+                <!-- Viewer dashboard -->
+                <div id="dash-viewer" class="hidden">
+                    <div class="stats-grid stats-grid-2">
+                        <div class="card stat-card">
+                            <div class="stat-value" id="viewer-stat-latest-request">—</div>
+                            <div class="stat-label">Latest role request</div>
+                        </div>
+                        <div class="card stat-card">
+                            <div class="stat-value" id="viewer-stat-access">Viewer</div>
+                            <div class="stat-label">Current access level</div>
+                        </div>
+                    </div>
+
+                    <div class="card">
+                        <div class="card-header-row">
+                            <div>
+                                <h3>Recently shared with you</h3>
+                                <p class="card-subtitle">The newest documents an owner has granted you.</p>
+                            </div>
+                            <button class="btn btn-sm btn-ghost" id="btn-viewer-shared" type="button">View all</button>
+                        </div>
+                        <div class="table-container">
+                            <table class="data-table compact" id="viewer-shared-table">
+                                <thead>
+                                    <tr>
+                                        <th scope="col">Name</th>
+                                        <th scope="col">Owner</th>
+                                        <th scope="col">Your access</th>
+                                        <th scope="col">Shared on</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="viewer-shared-tbody">
+                                    <tr><td colspan="4" class="empty-state">Loading shared documents…</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div class="card request-cta-card">
+                        <div>
+                            <h3>Need to manage your own documents?</h3>
+                            <p class="card-subtitle">Document Owner access lets you upload documents and control who can open them. An administrator reviews every request before any role changes.</p>
+                        </div>
+                        <button class="btn btn-primary" id="btn-viewer-request-owner" type="button">Request Document Owner Access</button>
                     </div>
                 </div>
 
@@ -744,28 +794,72 @@
                     </form>
                 </div>
 
-                <section class="card requests-card" id="my-requests" aria-labelledby="my-requests-title">
-                    <div class="card-header-row"><div><h3 id="my-requests-title">My Requests</h3><p class="card-subtitle">Your authenticated request history and status.</p></div></div>
-                    <p id="my-requests-loading" class="muted-note">Loading your requests…</p>
-                    <div id="my-requests-error" class="form-error hidden" role="alert"></div>
-                    <button type="button" class="btn btn-ghost btn-sm hidden" id="my-requests-retry">Retry</button>
-                    <div id="my-requests-content" class="hidden">
-                        <div class="table-container"><table class="data-table compact" aria-label="My requests">
-                            <thead><tr><th>Type</th><th>Requested</th><th>Status</th><th>Submitted</th><th>Decision</th><th>Details</th><th>Action</th></tr></thead>
-                            <tbody id="my-requests-tbody"></tbody>
-                        </table></div>
-                        <p id="my-requests-empty" class="empty-state hidden">You have not submitted any requests.</p>
-                        <p id="my-requests-eligibility" class="form-hint" role="status" aria-live="polite"></p>
+            </section>
+
+            <!-- ═══════════ REQUEST DOCUMENT OWNER ACCESS (Viewer) ═══════════ -->
+            <section id="view-request-owner" class="view" aria-labelledby="request-owner-title">
+                <div class="view-header">
+                    <div>
+                        <h1 id="request-owner-title">Request Document Owner Access</h1>
+                        <p class="view-desc">Ask an administrator to upgrade your account from Viewer to Document Owner.</p>
                     </div>
-                    <form id="role-request-form" class="role-request-form" novalidate>
-                        <div class="form-group"><label for="role-request-justification">Why do you need Document Owner access? <span class="label-optional">(optional)</span></label>
-                            <textarea id="role-request-justification" rows="3" maxlength="500" aria-describedby="role-request-feedback" placeholder="Tell an administrator what you need to publish or manage."></textarea>
-                            <p class="form-hint">Up to 500 characters.</p>
+                </div>
+
+                <div class="request-layout">
+                    <form id="request-owner-form" class="card form-card request-form-card" novalidate>
+                        <h3>Submit a role request</h3>
+                        <p class="card-subtitle">Your request is reviewed by an administrator. Your role does not change until the request is approved.</p>
+                        <div id="request-owner-feedback" class="form-error hidden" role="alert" aria-live="assertive"></div>
+                        <div class="form-group">
+                            <label for="request-owner-reason">Why do you need Document Owner access? <span class="label-optional">(optional)</span></label>
+                            <textarea id="request-owner-reason" rows="4" maxlength="500" aria-describedby="request-owner-counter request-owner-disabled-reason" placeholder="Tell an administrator what you need to publish or manage."></textarea>
+                            <div class="field-meta">
+                                <p class="form-hint">Up to 500 characters. The reason is shown to the reviewing administrator.</p>
+                                <span class="char-counter" id="request-owner-counter" aria-live="polite">0 / 500</span>
+                            </div>
                         </div>
-                        <div class="form-error hidden" id="role-request-feedback" role="alert"></div>
-                        <p id="role-request-disabled-reason" class="form-hint" role="status"></p>
-                        <div class="form-actions"><button type="submit" class="btn btn-primary" id="role-request-submit" disabled>Request Owner access</button></div>
+                        <p id="request-owner-disabled-reason" class="form-hint" role="status" aria-live="polite"></p>
+                        <p id="request-owner-eligibility" class="form-hint" role="status" aria-live="polite"></p>
+                        <div class="form-actions">
+                            <button type="submit" class="btn btn-primary" id="request-owner-submit" disabled>Submit request</button>
+                        </div>
                     </form>
+
+                    <aside class="card request-info-card" aria-labelledby="request-owner-info-title">
+                        <div class="rules-header">
+                            <div class="rules-icon" aria-hidden="true">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                            </div>
+                            <h3 id="request-owner-info-title">How this works</h3>
+                        </div>
+                        <ul class="request-info-list">
+                            <li>An administrator reviews your request and the reason you provide.</li>
+                            <li>Your role stays <strong>Viewer</strong> until an approval is confirmed by the server.</li>
+                            <li>You can track the decision in your request history below.</li>
+                            <li>Only one Document Owner request can be pending at a time.</li>
+                        </ul>
+                        <p class="request-info-note">Document Owner access lets you upload and manage your own documents. The server enforces eligibility and the decision.</p>
+                    </aside>
+                </div>
+
+                <section class="card request-history-card" aria-labelledby="request-owner-history-title">
+                    <div class="card-header-row">
+                        <div>
+                            <h3 id="request-owner-history-title">My Requests</h3>
+                            <p class="card-subtitle">Your authenticated request history and status.</p>
+                        </div>
+                        <button type="button" class="btn btn-ghost btn-sm hidden" id="request-owner-history-retry">Retry</button>
+                    </div>
+                    <p id="request-owner-history-loading" class="muted-note">Loading your requests…</p>
+                    <div id="request-owner-history-error" class="form-error hidden" role="alert"></div>
+                    <div id="request-owner-history-content" class="hidden">
+                        <div class="table-container">
+                            <table class="data-table compact request-history-table" aria-label="My requests">
+                                <thead><tr><th>Type</th><th>Requested role</th><th>Status</th><th>Submitted</th><th>Decision</th><th>Details</th><th>Action</th></tr></thead>
+                                <tbody id="request-owner-history-tbody"></tbody>
+                            </table>
+                        </div>
+                    </div>
                 </section>
             </section>
 
@@ -901,8 +995,13 @@
             </section>
 
             <section id="view-admin-requests" class="view" aria-labelledby="admin-requests-title">
-                <div class="view-header"><div><h1 id="admin-requests-title">Requests</h1><p class="view-desc">Review and track submitted requests.</p></div>
-                    <button type="button" class="btn btn-ghost" id="admin-requests-retry">Refresh</button></div>
+                <div class="view-header">
+                    <div>
+                        <h1 id="admin-requests-title">Requests</h1>
+                        <p class="view-desc">Review role requests and track every decision. Counts and rows come directly from the server.</p>
+                    </div>
+                    <button type="button" class="btn btn-ghost" id="admin-requests-retry">Refresh</button>
+                </div>
                 <div id="admin-requests-error" class="form-error hidden" role="alert"></div>
                 <div class="requests-count-grid" aria-label="Request counts">
                     <div class="card request-count-card"><span>Pending</span><strong id="requests-count-pending">Loading…</strong></div>
@@ -910,12 +1009,50 @@
                     <div class="card request-count-card"><span>Rejected</span><strong id="requests-count-rejected">Loading…</strong></div>
                 </div>
                 <div class="users-filters requests-filters" role="search" aria-label="Search and filter requests">
-                    <div class="users-filter-field users-filter-search"><label for="requests-search">Search requester</label><input type="search" id="requests-search" maxlength="100" autocomplete="off" aria-describedby="requests-result-count"></div>
-                    <div class="users-filter-field"><label for="requests-status-filter">Status</label><select id="requests-status-filter"><option value="all">All statuses</option><option value="pending">Pending</option><option value="approved">Approved</option><option value="rejected">Rejected</option><option value="cancelled">Cancelled</option></select></div>
-                    <div class="users-filter-field"><label for="requests-type-filter">Request type</label><select id="requests-type-filter"><option value="">All types</option><option value="document_owner_upgrade">Document Owner upgrade</option><option value="document_access">Document access</option></select></div>
+                    <div class="users-filter-field users-filter-search">
+                        <label for="requests-search">Search requester</label>
+                        <div class="search-box">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                            <input type="search" id="requests-search" maxlength="100" autocomplete="off" placeholder="Name or email" aria-describedby="requests-result-count">
+                        </div>
+                    </div>
+                    <div class="users-filter-field">
+                        <label for="requests-status-filter">Status</label>
+                        <select id="requests-status-filter">
+                            <option value="all">All statuses</option>
+                            <option value="pending">Pending</option>
+                            <option value="approved">Approved</option>
+                            <option value="rejected">Rejected</option>
+                            <option value="cancelled">Cancelled</option>
+                        </select>
+                    </div>
+                    <div class="users-filter-field">
+                        <label for="requests-type-filter">Request type</label>
+                        <select id="requests-type-filter">
+                            <option value="">All types</option>
+                            <option value="document_owner_upgrade">Document Owner upgrade</option>
+                            <option value="document_access">Document access</option>
+                        </select>
+                    </div>
                 </div>
                 <p id="requests-result-count" class="users-result-count" role="status" aria-live="polite">Loading requests…</p>
-                <div class="table-container"><table class="data-table" id="admin-requests-table"><thead><tr><th>Requester</th><th>Request type</th><th>Requested role/resource</th><th>Submitted</th><th>Status</th><th>Decision details</th><th class="th-actions">Actions</th></tr></thead><tbody id="admin-requests-tbody"><tr><td colspan="7" class="empty-state">Loading requests…</td></tr></tbody></table></div>
+                <div class="table-container" id="admin-requests-table-container">
+                    <table class="data-table" id="admin-requests-table">
+                        <thead>
+                            <tr>
+                                <th scope="col">Requester</th>
+                                <th scope="col">Requested role</th>
+                                <th scope="col">Submitted</th>
+                                <th scope="col">Status</th>
+                                <th scope="col">Request details</th>
+                                <th scope="col" class="th-actions">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="admin-requests-tbody">
+                            <tr><td colspan="6" class="empty-state">Loading requests…</td></tr>
+                        </tbody>
+                    </table>
+                </div>
             </section>
 
         </main>
@@ -982,7 +1119,7 @@
                         <option value="document_owner">Document Owner</option>
                         <option value="viewer">Viewer</option>
                     </select>
-                    <p class="form-hint">Only Viewer and Document Owner accounts can be changed here. Admin accounts are protected.</p>
+                    <p class="form-hint">Viewer accounts can be promoted to Document Owner here. Admin accounts are protected.</p>
                 </div>
                 <div class="form-group">
                     <label for="role-reason">Reason</label>
@@ -995,6 +1132,89 @@
                     <button type="submit" class="btn btn-primary" id="role-save-btn">Save changes</button>
                 </div>
             </form>
+        </div>
+    </div>
+
+    <!-- Admin: approve request -->
+    <div id="admin-approve-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="admin-approve-title" aria-describedby="admin-approve-desc">
+        <div class="modal">
+            <div class="modal-header">
+                <h3 id="admin-approve-title">Approve request</h3>
+                <button type="button" class="btn-icon modal-close" data-close-modal="admin-approve-modal" aria-label="Close approval dialog">&times;</button>
+            </div>
+            <form id="admin-approve-form" novalidate>
+                <div id="admin-approve-error" class="form-error hidden" role="alert" aria-live="assertive"></div>
+                <input type="hidden" id="admin-approve-request-id">
+                <p class="modal-desc" id="admin-approve-desc"></p>
+                <div class="form-group">
+                    <label for="admin-approve-reason">Approval reason</label>
+                    <textarea id="admin-approve-reason" rows="4" maxlength="500" required aria-describedby="admin-approve-reason-error admin-approve-counter" placeholder="Explain why this request is approved"></textarea>
+                    <div class="field-meta">
+                        <p class="field-error hidden" id="admin-approve-reason-error" aria-live="polite"></p>
+                        <span class="char-counter" id="admin-approve-counter" aria-live="polite">0 / 500</span>
+                    </div>
+                    <p class="form-hint">Required. 10–500 characters. The reason is recorded in the audit log.</p>
+                </div>
+                <div class="form-actions">
+                    <button type="button" class="btn btn-ghost" data-close-modal="admin-approve-modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary" id="admin-approve-confirm">Approve request</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Admin: reject request -->
+    <div id="admin-reject-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="admin-reject-title" aria-describedby="admin-reject-desc">
+        <div class="modal">
+            <div class="modal-header">
+                <h3 id="admin-reject-title">Reject request</h3>
+                <button type="button" class="btn-icon modal-close" data-close-modal="admin-reject-modal" aria-label="Close rejection dialog">&times;</button>
+            </div>
+            <form id="admin-reject-form" novalidate>
+                <div id="admin-reject-error" class="form-error hidden" role="alert" aria-live="assertive"></div>
+                <input type="hidden" id="admin-reject-request-id">
+                <p class="modal-desc" id="admin-reject-desc"></p>
+                <div class="form-group">
+                    <label for="admin-reject-note">Rejection note <span class="label-optional">(optional)</span></label>
+                    <textarea id="admin-reject-note" rows="4" maxlength="500" aria-describedby="admin-reject-note-error admin-reject-counter" placeholder="Explain why this request is rejected"></textarea>
+                    <div class="field-meta">
+                        <p class="field-error hidden" id="admin-reject-note-error" aria-live="polite"></p>
+                        <span class="char-counter" id="admin-reject-counter" aria-live="polite">0 / 500</span>
+                    </div>
+                    <p class="form-hint">Up to 500 characters. The note is recorded in the audit log.</p>
+                </div>
+                <div class="form-actions">
+                    <button type="button" class="btn btn-ghost" data-close-modal="admin-reject-modal">Cancel</button>
+                    <button type="submit" class="btn btn-danger" id="admin-reject-confirm">Reject request</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Admin: request details -->
+    <div id="admin-request-details-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="admin-request-details-title">
+        <div class="modal modal-lg">
+            <div class="modal-header">
+                <h3 id="admin-request-details-title">Request details</h3>
+                <button type="button" class="btn-icon modal-close" data-close-modal="admin-request-details-modal" aria-label="Close request details dialog">&times;</button>
+            </div>
+            <dl class="request-detail-list" id="admin-request-details-body">
+                <div><dt>Requester</dt><dd id="request-detail-requester">—</dd></div>
+                <div><dt>Email</dt><dd id="request-detail-email">—</dd></div>
+                <div><dt>Current role</dt><dd id="request-detail-current-role">—</dd></div>
+                <div><dt>Request type</dt><dd id="request-detail-type">—</dd></div>
+                <div><dt>Requested role</dt><dd id="request-detail-requested-role">—</dd></div>
+                <div><dt>Submitted</dt><dd id="request-detail-submitted">—</dd></div>
+                <div><dt>Status</dt><dd id="request-detail-status">—</dd></div>
+                <div class="request-detail-wide"><dt>Requester's reason</dt><dd id="request-detail-reason">—</dd></div>
+                <div class="request-detail-wide"><dt>Decision note</dt><dd id="request-detail-decision">—</dd></div>
+                <div><dt>Decided by</dt><dd id="request-detail-decided-by">—</dd></div>
+                <div><dt>Decided at</dt><dd id="request-detail-decided-at">—</dd></div>
+                <div><dt>Next eligible re-request</dt><dd id="request-detail-next-eligible">—</dd></div>
+            </dl>
+            <div class="form-actions">
+                <button type="button" class="btn btn-ghost" data-close-modal="admin-request-details-modal" data-modal-initial-focus>Close</button>
+            </div>
         </div>
     </div>
 

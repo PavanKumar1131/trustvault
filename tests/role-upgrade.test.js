@@ -182,6 +182,23 @@ describe("Viewer → Document Owner role upgrade", () => {
     });
 
     // ══════════════════════════════════════════════════════════════════════
+    test("Owner downgrade requests have no API workflow", async () => {
+        const unsupported = await agents.owner
+            .post("/api/requests")
+            .send({
+                requestType: "document_owner_downgrade",
+                reason: "No longer need owner access"
+            });
+        expect(unsupported.status).toBe(400);
+        expect(unsupported.body.message).toMatch(/unsupported request type|not available/i);
+
+        const legacy = await agents.owner.post("/api/auth/role-downgrade-request");
+        expect(legacy.status).toBe(404);
+        expect((await fetchRow("users", "id = $1", [users.owner.id])).role).toBe(
+            "document_owner"
+        );
+    });
+
     test("2. Submission persists a pending request and ignores client-supplied authority", async () => {
         const response = await submitRequest(agents.requester, {
             role: "document_owner",
